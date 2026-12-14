@@ -1,30 +1,48 @@
-# Python Chess Game with Pygame GUI and AI
+# Chess engine
 
-A fully functional chess game implemented in Python using Pygame for the graphical user interface. It supports Player vs Player (PvP), Player vs AI (PvE), and AI vs AI (EvE) modes with a basic chess engine featuring move validation, check/checkmate detection, and a minimax/negamax AI with alpha-beta pruning.
+A chess engine written in Python. It is being rebuilt as a library that a web
+app will serve over an API. The old pygame desktop UI has been removed. It is
+still in the git history at tag `v2.0` if you need it.
 
----
+## Layout
 
-## Features
+```
+engine/
+  board.py    GameState (board, FEN, make/undo, legal move generation) and Move
+  search.py   negamax with alpha-beta pruning and the evaluation function
+  perft.py    perft node counter, used to verify move generation
+  bench.py    fixed-depth search benchmark (python -m engine.bench --depth 4)
+tests/        perft against published counts, FEN and rules tests
+```
 
-- **Graphical Chessboard UI:** Clean and interactive chessboard rendered using Pygame.
-- **Multiple Game Modes:** Play human vs human, human vs AI, or AI vs AI.
-- **Legal Move Validation:** Ensures all moves follow chess rules.
-- **Check and Checkmate Detection:** Detects end game scenarios accurately.
-- **Pawn Promotion Handling:** User selects promotion piece via GUI.
-- **Undo and Reset:** Undo moves or reset the game anytime via keyboard.
-- **AI Opponent:** Implements minimax/negamax search with alpha-beta pruning and positional evaluation.
-- **Smooth Move Animations:** Pieces animate moving across the board for better UX.
+## Setup
 
----
+```
+pip install -e ".[dev]"
+```
 
-## Getting Started
+## Usage
 
-### Prerequisites
+```python
+from engine import GameState
+from engine import search
 
-- Python 3.7+
-- Pygame library
+gs = GameState()                       # or GameState("<fen>")
+moves = gs.getValidMoves()
+best = search.findBestMove(gs, moves)
+gs.makeMove(best)
+print(best.uci(), gs.getFen())
+```
 
-Install Pygame via pip if not already installed:
+## Testing
 
-```bash
-pip install pygame
+```
+pytest                          # perft to depth 3 (a few seconds)
+PERFT_MAX_DEPTH=4 pytest        # what CI runs (about 2 minutes)
+python -m engine.perft --fen "<fen>" --depth 4 --divide
+```
+
+`--divide` prints the node count under each root move, which helps narrow
+down a mismatch against another engine.
+
+Measured results are kept in [RESULTS.md](RESULTS.md).
