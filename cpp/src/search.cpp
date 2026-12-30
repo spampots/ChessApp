@@ -41,9 +41,10 @@ int scoreCapture(const Position& pos, Move m) {
 class MovePicker {
 public:
     // For quiescence search, where nearly every move is a capture.
-    MovePicker(const Position& pos, GenerateMode mode) {
+    MovePicker(const Position& pos, GenerateMode mode, Move tableMove) {
         generateMoves(pos, moves_, mode);
-        for (int i = 0; i < moves_.size(); ++i) scores_[i] = scoreCapture(pos, moves_[i]);
+        for (int i = 0; i < moves_.size(); ++i)
+            scores_[i] = moves_[i] == tableMove ? TABLE_MOVE_SCORE : scoreCapture(pos, moves_[i]);
     }
 
     MovePicker(const Position& pos, Move tableMove, const MoveHistory& history, int ply) {
@@ -87,7 +88,7 @@ int lateMoveReduction(int depth, int moveNumber) {
             for (int n = 1; n < 64; ++n) t[d][n] = static_cast<int>(0.75 + std::log(d) * std::log(n) / 2.25);
         return t;
     }();
-    return table[depth][std::min(moveNumber, 63)];
+    return table[std::min(depth, MAX_DEPTH)][std::min(moveNumber, 63)];
 }
 
 // A mate score counts plies from the root, but the same position can be met at
@@ -132,6 +133,23 @@ double Searcher::elapsedSeconds() const {
     return std::chrono::duration<double>(std::chrono::steady_clock::now() - start_).count();
 }
 
+// Looks the position up in the table. Gives the best move from there if it has
+// one, and returns whether the stored score settles this search.
+bool Searcher::scoreFromEarlierSearch(int depth, int ply, int alpha, int beta, int& score, Move& tableMove) const {
+    const TableEntry* entry = table_.find(pos_->key());
+    if (!entry) return false;
+    tableMove = entry->move;
+    score = scoreFromTable(entry->score, ply);
+    if (entry->depth < depth || beta - alpha > 1) return false;  // on the main line, search anyway to keep the whole line
+    return entry->bound == EXACT || (entry->bound == LOWER_BOUND && score >= beta) ||
+           (entry->bound == UPPER_BOUND && score <= alpha);
+}
+
+void Searcher::storeResult(int depth, int ply, int best, Move bestMove, int alpha, int beta) {
+    const Bound bound = best >= beta ? LOWER_BOUND : best > alpha ? EXACT : UPPER_BOUND;
+    table_.store(pos_->key(), scoreToTable(best, ply), bestMove, depth, bound);
+}
+
 int Searcher::evaluate() const { return pos_->sideToMove() == WHITE ? pos_->evaluate() : -pos_->evaluate(); }
 
 void Searcher::countNode() {
@@ -156,6 +174,7 @@ Move Searcher::findBestMove(Position& pos, const SearchLimits& limits, const std
     nodes_ = 0;
     start_ = std::chrono::steady_clock::now();
     timeLimit_ = limits.timeMs / 1000.0;
+    const double softLimit = limits.softTimeMs > 0 ? limits.softTimeMs / 1000.0 : timeLimit_;
 
     const MoveList legal = legalMoves(pos);
     std::vector<Move> moves(legal.begin(), legal.end());
@@ -163,21 +182,20 @@ Move Searcher::findBestMove(Position& pos, const SearchLimits& limits, const std
     std::stable_sort(moves.begin(), moves.end(),
                      [&](Move a, Move b) { return scoreCapture(pos, a) > scoreCapture(pos, b); });
     history_.newSearch();
+    table_.newSearch();
 
-    Move bestMove = moves[0];  // used only if not even depth 1 finishes in time
     int score = 0;
     const int maxDepth = std::clamp(limits.depth, 1, MAX_DEPTH);
     for (int depth = 1; depth <= maxDepth; ++depth) {
         score = searchAroundGuess(moves, depth, score);
-        if (stopped_) break;  // unfinished, so keep the previous depth's move
-        bestMove = moves[0];
+        if (stopped_) break;
 
         const double seconds = elapsedSeconds();
         if (onInfo) onInfo({depth, score, nodes_, seconds, {pv_[0], pv_[0] + pvLength_[0]}});
         if (std::abs(score) >= MATE_THRESHOLD) break;  // a forced mate; going deeper won't change the move
-        if (timeLimit_ > 0 && seconds > timeLimit_ / 2) break;  // the next depth would not finish
+        if (timeLimit_ > 0 && (seconds > softLimit || moves.size() == 1)) break;
     }
-    return bestMove;
+    return moves[0];
 }
 
 // Aspiration windows. The score rarely changes much from one depth to the next,
@@ -200,7 +218,9 @@ int Searcher::searchAroundGuess(std::vector<Move>& moves, int depth, int guess) 
     }
 }
 
-// Moves the best move to the front, so that it is searched first next time.
+// Moves the best move to the front, so that it is searched first next time. This
+// holds even if time runs out halfway: the old best move is searched first, so
+// anything that has beaten it by then really is better.
 int Searcher::searchRoot(std::vector<Move>& moves, int depth, int alpha, int beta) {
     int best = -INFINITE_SCORE;
     std::size_t bestIndex = 0;
@@ -209,7 +229,7 @@ int Searcher::searchRoot(std::vector<Move>& moves, int depth, int alpha, int bet
         pos_->makeMove(moves[i]);
         const int score = searchMove(depth - 1, 0, 0, alpha, beta, i == 0);
         pos_->undoMove(moves[i]);
-        if (stopped_) return 0;
+        if (stopped_) break;
         best = std::max(best, score);
         if (score > alpha) {
             alpha = score;
@@ -236,12 +256,14 @@ int Searcher::searchMove(int depth, int reduction, int ply, int alpha, int beta,
 
 int Searcher::negamax(int depth, int ply, int alpha, int beta, bool afterNullMove) {
     pvLength_[ply] = 0;
-    if (depth == 0) return quiesce(ply, alpha, beta);
+    const bool inCheck = pos_->inCheck();
+    // Check extension: with few legal replies, looking further costs little.
+    if (inCheck && !plain_) ++depth;
+    if (depth == 0 || ply >= MAX_DEPTH) return quiesce(ply, alpha, beta);
 
     countNode();
     if (stopped_) return 0;
 
-    const bool inCheck = pos_->inCheck();
     const bool onMainLine = beta - alpha > 1;  // searched with a full window
     const int originalAlpha = alpha;
     Move tableMove;
@@ -250,23 +272,25 @@ int Searcher::negamax(int depth, int ply, int alpha, int beta, bool afterNullMov
         // The 50-move rule, unless the last move was checkmate.
         if (pos_->halfmoveClock() >= 100 && (!inCheck || legalMoves(*pos_).size() > 0)) return DRAW;
 
-        if (const TableEntry* entry = table_.find(pos_->key())) {
-            tableMove = entry->move;
-            const int score = scoreFromTable(entry->score, ply);
-            // On the main line, search anyway to keep the whole line.
-            if (!onMainLine && entry->depth >= depth &&
-                (entry->bound == EXACT || (entry->bound == LOWER_BOUND && score >= beta) ||
-                 (entry->bound == UPPER_BOUND && score <= alpha)))
-                return score;
-        }
+        int score;
+        if (scoreFromEarlierSearch(depth, ply, alpha, beta, score, tableMove)) return score;
     }
+
+    const int staticEval = evaluate();
+    // Pruning that relies on the evaluation isn't safe in these cases.
+    const bool mayPrune = !plain_ && !onMainLine && !inCheck;
+
+    // Reverse futility pruning: this close to the end of the search, the
+    // opponent won't make up such a large lead.
+    if (mayPrune && depth <= 6 && std::abs(beta) < MATE_THRESHOLD && staticEval - 80 * depth >= beta)
+        return staticEval;
 
     // Null-move pruning: if the position is still too good for the opponent to
     // allow after letting them move twice in a row, a real move would be better
     // still, so stop here. A shallower search is enough to tell. Not with only
     // pawns left, where having to move can be what loses (zugzwang).
-    if (!plain_ && !onMainLine && !inCheck && !afterNullMove && depth >= 3 &&
-        std::abs(beta) < MATE_THRESHOLD && pos_->hasPieces(pos_->sideToMove()) && evaluate() >= beta) {
+    if (mayPrune && !afterNullMove && depth >= 3 && std::abs(beta) < MATE_THRESHOLD &&
+        pos_->hasPieces(pos_->sideToMove()) && staticEval >= beta) {
         const int nullDepth = std::max(0, depth - 4 - depth / 6);
         pos_->makeNullMove();
         const int score = -negamax(nullDepth, ply + 1, -beta, -beta + 1, true);
@@ -287,12 +311,27 @@ int Searcher::negamax(int depth, int ply, int alpha, int beta, bool afterNullMov
             pos_->undoMove(m);
             continue;
         }
+        const bool quiet = isQuiet(m) && !pos_->inCheck();  // a check can matter however late it comes
+
+        // Near the end of the search, skip quiet moves that are unlikely to
+        // matter: ones far down the list (late move pruning), and all of them
+        // when the position is too far behind for a quiet move to fix (futility
+        // pruning). Not before finding some move that avoids being mated.
+        if (mayPrune && quiet && best > -MATE_THRESHOLD) {
+            const bool late = depth <= 4 && movesSearched >= 3 + depth * depth;
+            const bool hopeless =
+                depth <= 3 && std::abs(alpha) < MATE_THRESHOLD && staticEval + 100 + 100 * depth <= alpha;
+            if (late || hopeless) {
+                pos_->undoMove(m);
+                continue;
+            }
+        }
         ++movesSearched;
 
         // Late move reductions: quiet moves far down the list get a shallower
-        // search first. Never when a check makes the position forcing.
+        // search first. Not when escaping check, where every move matters.
         int reduction = 0;
-        if (!plain_ && depth >= 3 && movesSearched > 3 && isQuiet(m) && !inCheck && !pos_->inCheck()) {
+        if (!plain_ && depth >= 3 && movesSearched > 3 && quiet && !inCheck) {
             reduction = lateMoveReduction(depth, movesSearched) - onMainLine;
             reduction = std::clamp(reduction, 0, depth - 2);
         }
@@ -315,10 +354,7 @@ int Searcher::negamax(int depth, int ply, int alpha, int beta, bool afterNullMov
     }
     if (movesSearched == 0) return inCheck ? -(CHECKMATE - ply) : DRAW;
 
-    if (!plain_) {
-        const Bound bound = best >= beta ? LOWER_BOUND : best > originalAlpha ? EXACT : UPPER_BOUND;
-        table_.store(pos_->key(), scoreToTable(best, ply), bestMove, depth, bound);
-    }
+    if (!plain_) storeResult(depth, ply, best, bestMove, originalAlpha, beta);
     return best;
 }
 
@@ -328,6 +364,11 @@ int Searcher::negamax(int depth, int ply, int alpha, int beta, bool afterNullMov
 int Searcher::quiesce(int ply, int alpha, int beta) {
     countNode();
     if (stopped_) return 0;
+
+    Move tableMove;
+    int tableScore;
+    if (!plain_ && scoreFromEarlierSearch(0, ply, alpha, beta, tableScore, tableMove)) return tableScore;
+    const int originalAlpha = alpha;
 
     const int standPat = evaluate();
     if (ply >= MAX_PLY) return standPat;
@@ -344,7 +385,8 @@ int Searcher::quiesce(int ply, int alpha, int beta) {
     }
 
     bool anyLegal = false;
-    MovePicker picker(*pos_, inCheck ? ALL_MOVES : TACTICAL_MOVES);
+    Move bestMove;
+    MovePicker picker(*pos_, inCheck ? ALL_MOVES : TACTICAL_MOVES, tableMove);
     while (Move m = picker.next()) {
         pos_->makeMove(m);
         if (!pos_->lastMoveWasLegal()) {
@@ -359,10 +401,12 @@ int Searcher::quiesce(int ply, int alpha, int beta) {
             best = score;
             if (score > alpha) {
                 alpha = score;
+                bestMove = m;
                 if (alpha >= beta) break;
             }
         }
     }
     if (inCheck && !anyLegal) return -(CHECKMATE - ply);
+    if (!plain_) storeResult(0, ply, best, bestMove, originalAlpha, beta);
     return best;
 }

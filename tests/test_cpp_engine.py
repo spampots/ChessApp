@@ -164,6 +164,13 @@ def test_no_move_when_the_game_is_over(uci, fen):
     assert uci.ask("go depth 3", "bestmove") == "bestmove (none)"
 
 
+def test_only_move_is_played_at_once(uci):
+    uci.send("position fen 7k/8/8/8/8/8/1r6/7K w - - 0 1")
+    start = time.perf_counter()
+    assert uci.ask("go movetime 5000", "bestmove") == "bestmove h1g1"
+    assert time.perf_counter() - start < 1
+
+
 def test_movetime_is_respected(uci):
     uci.send(f"position fen {POSITIONS['kiwipete'][0]}")
     start = time.perf_counter()

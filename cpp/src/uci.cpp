@@ -195,6 +195,7 @@ void Uci::handleGo(std::istringstream& args) {
     if (onClock && !limits.timeMs && !infinite) {
         const Color us = pos_.sideToMove();
         limits.timeMs = timeForMove(remaining[us], increment[us], movesToGo);
+        limits.softTimeMs = std::max<std::int64_t>(1, limits.timeMs / 2);  // save time that would likely be wasted
     }
     // "infinite" asks for analysis, so it always searches.
     if (!infinite && book_ && playFromBook()) return;
@@ -250,7 +251,7 @@ void runBench(int depth) {
         Position pos{std::string(fen)};
         Searcher searcher;  // a fresh one each time, so the results don't affect each other
         const auto start = std::chrono::steady_clock::now();
-        const Move best = searcher.findBestMove(pos, {depth, 0}, stop);
+        const Move best = searcher.findBestMove(pos, {.depth = depth}, stop);
         const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
         std::printf("%-10s%7s%14llu%9.3fs%14.0f\n", name, best.uci().c_str(),
                     static_cast<unsigned long long>(searcher.nodes()), seconds,

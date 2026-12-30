@@ -102,8 +102,11 @@ same time it uses:
 - **move ordering** by the table's move, captures, killer moves and history
 - **late move reductions**: moves unlikely to matter get a shallower look first
 - **null-move pruning**: if passing the turn is already good enough, stop there
+- **futility and late move pruning**: near the end of the search, skip positions
+  that are already decided and quiet moves that are unlikely to matter
+- **check extensions**: look one move deeper when in check
 
-[RESULTS.md](RESULTS.md) has what each one gained. UCI options: `Hash` (table size in
+[RESULTS.md](RESULTS.md) has what these gained. UCI options: `Hash` (table size in
 MB), `OwnBook`, and `Plain`, which turns off everything that can change a score so
 the tests can compare it exactly with the Python engine.
 

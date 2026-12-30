@@ -28,7 +28,8 @@ constexpr int DEFAULT_HASH_MB = 64;
 
 struct SearchLimits {
     int depth = MAX_DEPTH;
-    std::int64_t timeMs = 0;  // 0 means no time limit
+    std::int64_t timeMs = 0;      // 0 means no time limit
+    std::int64_t softTimeMs = 0;  // start no new depth after this long; 0 means the same as timeMs
 };
 
 // What the search has learned about quiet moves, to order the ones that say
@@ -75,6 +76,8 @@ private:
     int negamax(int depth, int ply, int alpha, int beta, bool afterNullMove = false);
     int quiesce(int ply, int alpha, int beta);
 
+    bool scoreFromEarlierSearch(int depth, int ply, int alpha, int beta, int& score, Move& tableMove) const;
+    void storeResult(int depth, int ply, int best, Move bestMove, int alpha, int beta);
     int evaluate() const;  // from the side to move's point of view
     void countNode();
     double elapsedSeconds() const;
@@ -85,7 +88,7 @@ private:
     bool stopped_ = false;  // once set, every search function returns at once
     std::uint64_t nodes_ = 0;
     std::chrono::steady_clock::time_point start_;
-    double timeLimit_ = 0;
+    double timeLimit_ = 0;  // in seconds
     bool plain_ = false;
     TranspositionTable table_{DEFAULT_HASH_MB};
     MoveHistory history_;

@@ -238,3 +238,29 @@ positions with a mate). The test suite makes the same comparison with the Python
 
 That is about 570 above the port. As before, it is on the CCRL computer-engine scale that Stockfish's
 setting is tied to, not a human rating.
+
+## More pruning and better use of time
+
+Five smaller changes, rated together against Stockfish. They were not played against each other, so what
+each one gains is not known.
+
+| Version | Bench 9 nodes | Bench 9 time |
+|---|---|---|
+| Before | 2,488,731 | 0.47 s |
+| + Reverse futility pruning | 1,151,869 | 0.21 s |
+| + Futility and late move pruning | 857,944 | 0.22 s |
+| + Uses the whole move time, keeps the best move of an unfinished depth | 857,944 | 0.21 s |
+| + Check extensions | 934,012 | 0.26 s |
+| + Transposition table in quiescence search | 570,191 | 0.22 s |
+
+The first change gives nearly all of the time saved. Using the table in quiescence search cuts nodes by
+39%, but each node costs more.
+
+**Rating.** Same setup as the 2603 rating above, at up to 1 s per move:
+
+| Stockfish level | Games | W / L / D | Score | Rating |
+|---|---|---|---|---|
+| 2700 | 100 | 42 / 41 / 17 | 50.5% | **2703 ± 68 (2635 to 2772)** |
+
+That is 100 above the previous version, with a margin of about ±95 on the difference. Part of the gain
+comes from thinking longer: the engine now uses 0.90 s per move on average, where it used 0.64 s before.
