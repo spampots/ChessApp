@@ -1,6 +1,7 @@
 # Results
 
-Hardware for all numbers below: AMD Ryzen 7 6800HS, Windows 11, CPython 3.13.5.
+Hardware for all numbers below: AMD Ryzen 7 6800HS, Windows 11, CPython 3.13.5. The C++ engine was
+built with GCC 15.1. Sections describe the Python engine unless they say otherwise.
 
 ## Move generation (perft)
 
@@ -41,7 +42,7 @@ Perft counts the last ply with `len(moves)` instead of playing each move, so its
 nodes per second are far higher than the search's.
 
 The search is slow mainly because it generates the full legal move list at every node,
-leaf nodes included. That is the target of the speed milestone.
+leaf nodes included. The next section fixes that.
 
 ## Speed changes
 
@@ -76,4 +77,126 @@ interior nodes, which still check every move up front.
 
 ## Strength
 
-v1 is the baseline that later versions play against. Elo results will go here.
+### PeSTO evaluation + mate distance vs previous version
+
+**Changes**
+- **New evaluation.** The old one added `0.01 × square bonus` to material, with bonuses of about
+  ±5, so the best square for any piece was worth 0.05 pawns. In practice it played on material
+  alone. It now uses the PeSTO tables in centipawns, with separate middlegame and endgame values
+  blended by how much material is left.
+- **Mates scored by distance** (`CHECKMATE - ply`), so a closer mate scores higher. At depth 4 the
+  old version played Kf7 instead of mate in one, Qf8#, in `7k/8/6K1/8/8/8/8/5Q2 w`.
+- **This also fixed a crash.** When every move lost to a forced mate, the old search scored
+  all of them exactly -CHECKMATE and returned no move. The pygame UI hid this by playing a
+  random move. It happened 10 times to the old version in the match below.
+
+**Match** (a quick check, not the SPRT test planned for later)
+- **Setup:** both versions searched to depth 3. There were 16 opening lines, each played with
+  both colors, for 32 games. A game was drawn on threefold repetition, the 50-move rule, or after 300 plies.
+- **Script:** a scratch script that played both versions in the same process.
+
+| Result | Value |
+|---|---|
+| New version: wins / losses / draws | 10 / 2 / 20 |
+| Score | 62.5% |
+| Elo difference | about +89 (95% interval +20 to +166) |
+
+All 20 draws were by repetition. Neither version avoids repeating positions, so the side that is
+ahead often shuffles pieces until the game is drawn. Bench at depth 3 after the change:
+9,725 nodes in 0.37 s, about the same speed as before.
+
+### Quiescence search + iterative deepening vs the PeSTO version
+
+**Changes**
+- **Quiescence search.** At depth 0 the search keeps playing captures and queen promotions
+  until the position is quiet, instead of trusting the evaluation in the middle of an exchange.
+  The side to move may stand pat on its current score. If it is in check, it searches every legal
+  reply instead, which also brings back mate detection at the leaves. At depth 1 the previous
+  version played Qxe5+?? in `4k3/8/3p4/4p3/8/8/4Q3/4K3 w`, missing dxe5. The new one does not.
+- **Iterative deepening with a time limit.** It searches depth 1, 2, 3… and searches the previous
+  best move first each time. When the time runs out, the unfinished depth is dropped, the board
+  is restored, and the deepest finished result is used. It does not start a new depth after half
+  the time is gone, because that depth would not finish.
+
+**Cost per depth.** Every leaf now resolves its captures, so a fixed depth takes longer:
+
+| Bench | Before | After |
+|---|---|---|
+| Depth 3 | 9,725 nodes, 0.37 s | 56,300 nodes, 3.02 s |
+| Depth 4 | 42,857 nodes, 3.92 s | 224,576 nodes, 15.36 s |
+
+**Matches**
+- **Setup:** the same 32 games as above (16 openings, both colors), with the previous
+  version always searching to depth 3.
+
+| New version settings | W / L / D | Score | Elo difference (95% interval) | Avg time per move, new vs old |
+|---|---|---|---|---|
+| Depth 3 (same depth) | 30 / 0 / 2 | 96.9% | about +597 (+441 and up) | 0.61 s vs 0.10 s |
+| 0.1 s per move (equal time) | 24 / 1 / 7 | 85.9% | about +314 (+210 to +506) | 0.10 s vs 0.08 s |
+
+The equal-time result is the fair one: even with the same thinking time, the new version is far stronger.
+
+### Rating estimate against Stockfish
+
+- **Opponent:** Stockfish 19 with `UCI_LimitStrength` on, at `UCI_Elo` 1320 (its lowest setting) and 1500, on 1 thread.
+  Its Elo setting is calibrated at 60 s + 0.6 s against the CCRL 40/4 rating list, so it
+  played on that clock. Our engine had 1 s per move.
+- **Games:** 20 openings, each played with both colors. 40 games at 1320 and 80 at 1500.
+
+| Stockfish level | Games | W / L / D | Score | Rating from this match alone |
+|---|---|---|---|---|
+| 1320 | 40 | 30 / 8 / 2 | 77.5% | 1535 (1428 to 1701) |
+| 1500 | 80 | 37 / 35 / 8 | 51.2% | 1509 (1436 to 1582) |
+| **Both combined** | **120** | | | **1516 ± 65 (1451 to 1581)** |
+
+The 1500 match used the same 20 openings, each played twice with each color. Stockfish's
+limited-strength mode chooses moves with some randomness, so the repeated openings played out
+differently. The combined figure is the maximum-likelihood rating across all 120 games under
+the standard Elo model. That model predicts 75.5% against 1320 and 52.2% against 1500, close to
+the actual 77.5% and 51.2%.
+
+This rating is on the CCRL computer-engine scale that Stockfish's setting is tied to, not a human
+rating, and it applies at about 1 s per move.
+
+## C++ port
+
+The C++ engine uses bitboards but keeps the Python engine's search and evaluation, so the port can be
+checked against it exactly.
+
+**Move generation.** Perft matches the published counts on all six positions at every depth tried, about
+1.45 billion positions at the deepest levels, at 17 to 26 million nodes/s:
+
+| Position | Deepest level checked | Nodes |
+|---|---|---|
+| Start | 6 | 119,060,324 |
+| Kiwipete | 5 | 193,690,690 |
+| Position 3 | 7 | 178,633,661 |
+| Position 4 | 6 | 706,045,033 |
+| Position 5 | 5 | 89,941,194 |
+| Position 6 | 5 | 164,075,551 |
+
+**Same chess.** On 400 random positions searched to depth 3, all 1,165 scores matched the Python engine's.
+
+**Speed.** Same six bench positions, both engines run in the same session:
+
+| Bench | Python | C++ | Speedup |
+|---|---|---|---|
+| Depth 3 | 4.12 s | 0.011 s | 375× |
+| Depth 4 | 23.81 s | 0.050 s | 476× |
+| Depth 5 | not run | 0.317 s | |
+| Depth 6 | not run | 1.250 s | |
+
+Python was slower in this session than when the table above was measured (15.36 s at depth 4). Against
+that earlier time, the depth-4 speedup is about 310×. Compare times rather than nodes per second, because
+the Python engine counts each position where quiescence search starts twice.
+
+**Strength.** At 0.1 s per move, C++ beat Python with 39 wins, 0 losses and 1 draw. That is too one-sided
+to give an Elo difference, so it was rated against Stockfish with the same setup as above:
+
+| Stockfish level | Games | W / L / D | Score | Rating |
+|---|---|---|---|---|
+| 2000 | 40 | 17 / 13 / 10 | 55.0% | **2035 ± 108 (1927 to 2143)** |
+
+That is about 520 Elo above the Python engine at the same 1 s per move. Other work was running on the
+machine during this match, which may have cost both engines some speed. The engine cannot see
+repetitions yet, so some of the draws may be games it could have won.

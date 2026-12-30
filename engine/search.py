@@ -1,268 +1,228 @@
-import random
+"""
+Search: iterative deepening over negamax with alpha-beta pruning, and a
+quiescence search at the leaves.
 
-# Material values
+Scores are in centipawns from the side to move's point of view, except
+evaluate() which is always from White's point of view.
+"""
+import random
+import time
+
+from engine.evaluation import evaluate
+
+# Rough piece values in pawns, used only to order captures (MVV-LVA).
 pieceScore = {"K": 0, "Q": 10, "R": 5, "B": 3.3, "N": 3, "p": 1}
 
-# Piece-square tables
-pawnScore = [
-    [ 0, 0, 0, 0, 0, 0, 0, 0],
-    [ 5, 5, 5, -5, -5, 5, 5, 5],
-    [ 1, 1, 2, 3, 3, 2, 1, 1],
-    [ 0, 0, 0, 2, 2, 0, 0, 0],
-    [ 0, 0, 0, -2, -2, 0, 0, 0],
-    [ 1, -1, -2, 0, 0, -2, -1, 1],
-    [ 1, 2, 2, -2, -2, 2, 2, 1],
-    [ 0, 0, 0, 0, 0, 0, 0, 0]
-]
-
-knightScore = [
-    [-5, -4, -3, -3, -3, -3, -4, -5],
-    [-4, -2, 0, 1, 1, 0, -2, -4],
-    [-3, 1, 2, 3, 3, 2, 1, -3],
-    [-3, 0, 3, 4, 4, 3, 0, -3],
-    [-3, 1, 3, 4, 4, 3, 1, -3],
-    [-3, 0, 2, 3, 3, 2, 0, -3],
-    [-4, -2, 0, 0, 0, 0, -2, -4],
-    [-5, -4, -3, -3, -3, -3, -4, -5]
-]
-
-bishopScore = [
-    [-2, -1, -1, -1, -1, -1, -1, -2],
-    [-1, 0, 0, 0, 0, 0, 0, -1],
-    [-1, 0, 1, 1, 1, 1, 0, -1],
-    [-1, 1, 1, 1, 1, 1, 1, -1],
-    [-1, 0, 1, 1, 1, 1, 0, -1],
-    [-1, 1, 1, 1, 1, 1, 1, -1],
-    [-1, 1, 0, 0, 0, 0, 1, -1],
-    [-2, -1, -1, -1, -1, -1, -1, -2]
-]
-
-rookScore = [
-    [0, 0, 1, 2, 2, 1, 0, 0],
-    [-2, 0, 0, 0, 0, 0, 0, -2],
-    [-2, 0, 0, 0, 0, 0, 0, -2],
-    [-2, 0, 0, 0, 0, 0, 0, -2],
-    [-2, 0, 0, 0, 0, 0, 0, -2],
-    [-2, 0, 0, 0, 0, 0, 0, -2],
-    [2, 2, 2, 2, 2, 2, 2, 2],
-    [0, 0, 1, 2, 2, 1, 0, 0]
-]
-
-queenScore = [
-    [-2, -1, -1, 0, 0, -1, -1, -2],
-    [-1, 0, 0, 0, 0, 0, 0, -1],
-    [-1, 0, 1, 1, 1, 1, 0, -1],
-    [0, 0, 1, 1, 1, 1, 0, 0],
-    [0, 0, 1, 1, 1, 1, 0, 0],
-    [-1, 1, 1, 1, 1, 1, 0, -1],
-    [-1, 0, 1, 0, 0, 0, 0, -1],
-    [-2, -1, -1, 0, 0, -1, -1, -2]
-]
-
-kingScore = [
-    [-3, -4, -4, -5, -5, -4, -4, -3],
-    [-3, -4, -4, -5, -5, -4, -4, -3],
-    [-3, -4, -4, -5, -5, -4, -4, -3],
-    [-3, -4, -4, -5, -5, -4, -4, -3],
-    [-2, -3, -3, -4, -4, -3, -3, -2],
-    [-1, -2, -2, -2, -2, -2, -2, -1],
-    [2, 2, 0, 0, 0, 0, 2, 2],
-    [2, 3, 1, 0, 0, 1, 3, 2]
-]
-
-piecePositionScores = {
-    "p": pawnScore,
-    "N": knightScore,
-    "B": bishopScore,
-    "R": rookScore,
-    "Q": queenScore,
-    "K": kingScore
-}
-
-CHECKMATE = 1000
+# Mate scores are CHECKMATE minus the distance in plies, which keeps them far
+# above any normal evaluation and makes a closer mate score higher.
+CHECKMATE = 100000
+MATE_THRESHOLD = CHECKMATE - 1000  # any score beyond this is a forced mate
+INFINITY = CHECKMATE + 1
 STALEMATE = 0
-DEPTH = 3
+
+DEPTH = 3       # depth searched when no time limit is given
+MAX_DEPTH = 64  # depth cap when searching on a time limit
+MAX_PLY = 100   # hard stop for very long quiescence lines
 
 nextMove = None  # best root move found by the last search
-counter = 0      # nodes visited by the last search
+counter = 0      # nodes (including quiescence nodes) visited by the last search
+
+_deadline = None  # time.perf_counter() value at which to stop, or None
+
+
+class SearchTimeout(Exception):
+    """Raised inside the search when the time limit has passed."""
+
 
 def findRandomMove(validMoves):
     return validMoves[random.randint(0, len(validMoves) - 1)]
 
-def findBestMoveNonrecursive(gs, validMoves):
-    turnMultiplier = 1 if gs.whiteToMove else -1
-    opponentMinMaxScore = CHECKMATE
-    bestPlayerMove = None
 
-    random.shuffle(validMoves)
-    for playerMove in validMoves:
-        gs.makeMove(playerMove)
-        opponentMoves = gs.getValidMoves()
+def findBestMove(gs, validMoves, depth=None, timeLimit=None, onInfo=None):
+    """
+    Iterative deepening: searches to depth 1, then 2, then 3, and so on, and
+    returns the best move from the deepest search that finished.
 
-        if gs.checkMate:
-            score = CHECKMATE
-        elif gs.staleMate:
-            score = STALEMATE
-        else:
-            opponentMaxScore = -CHECKMATE
-            for opponentMove in opponentMoves:
-                gs.makeMove(opponentMove)
-                gs.getValidMoves()
-                if gs.checkMate:
-                    score = CHECKMATE
-                elif gs.staleMate:
-                    score = STALEMATE
-                else:
-                    score = -turnMultiplier * scoreMaterial(gs.board)
+    depth:     deepest search to run. Defaults to DEPTH, or MAX_DEPTH when a
+               time limit is given.
+    timeLimit: seconds to think. When it runs out, the unfinished search is
+               dropped and the previous depth's move is used.
+    onInfo:    optional callback onInfo(depth, score, nodes, seconds, move),
+               called after each finished depth.
 
-                if score > opponentMaxScore:
-                    opponentMaxScore = score
-
-                gs.undoMove()
-
-            score = opponentMaxScore
-
-        if score < opponentMinMaxScore:
-            opponentMinMaxScore = score
-            bestPlayerMove = playerMove
-
-        gs.undoMove()
-
-    return bestPlayerMove
-
-def findBestMove(gs, validMoves):
-    global nextMove, counter
-    nextMove = None
+    The position is left exactly as it was, even when time runs out.
+    """
+    global nextMove, counter, _deadline
     counter = 0
-    # findMoveNegaMax(gs, validMoves, DEPTH, 1 if gs.whiteToMove else -1)
-    findMoveNegaMaxAlphaBeta(gs, validMoves, DEPTH, -CHECKMATE, CHECKMATE, 1 if gs.whiteToMove else -1)
-    print(counter)
-    return nextMove
+    nextMove = None
+    if not validMoves:
+        return None
+    if depth is None:
+        depth = MAX_DEPTH if timeLimit else DEPTH
 
-def findMoveMinMax(gs, validMoves, depth, whiteToMove):
-    global nextMove
-    if depth == 0:
-        return scoreBoard(gs)
-    if whiteToMove:
-        maxScore = -CHECKMATE
-        for move in validMoves:
-            gs.makeMove(move)
-            nextMoves = gs.getValidMoves()
-            score = findMoveMinMax(gs, nextMoves, depth-1, False)
-            if score > maxScore:
-                maxScore =  score
-                if depth == DEPTH:
-                    nextMove = move
-            gs.undoMove()
-        return maxScore
-    
-    else:
-        minScore = CHECKMATE
-        for move in validMoves:
-            gs.makeMove(move)
-            nextMoves = gs.getValidMoves()
-            score = findMoveMinMax(gs, nextMoves, depth-1, True)
-            if score < minScore:
-                minScore = score
-                if depth == DEPTH:
-                    nextMove = move 
-            gs.undoMove()
-        return minScore
+    start = time.perf_counter()
+    _deadline = start + timeLimit if timeLimit else None
+    startPly = len(gs.movelog)
+    turn = 1 if gs.whiteToMove else -1
 
-def findMoveNegaMax(gs, validMoves, depth, turnMultiplier):
-    global nextMove, counter
-    counter += 1
-    if depth == 0:
-        return turnMultiplier * scoreBoard(gs)
-    
-    maxScore = -CHECKMATE
-    for move in validMoves:
+    moves = sorted(validMoves, key=lambda m: -scoreMove(m, gs))
+    bestMove = moves[0]  # used only if not even depth 1 finishes in time
+    try:
+        for d in range(1, depth + 1):
+            score, move = searchRoot(gs, moves, d, turn)
+            bestMove = move
+            # Search this depth's best move first at the next depth.
+            moves.remove(move)
+            moves.insert(0, move)
+            elapsed = time.perf_counter() - start
+            if onInfo:
+                onInfo(d, score, counter, elapsed, move)
+            if abs(score) >= MATE_THRESHOLD:
+                break  # a forced mate was found; searching deeper won't change the move
+            if timeLimit and elapsed > timeLimit / 2:
+                break  # the next depth takes several times longer and would not finish
+    except SearchTimeout:
+        # Unwind the moves the interrupted search had made.
+        while len(gs.movelog) > startPly:
+            gs.undoMove()
+    finally:
+        _deadline = None
+
+    nextMove = bestMove
+    return bestMove
+
+
+def searchRoot(gs, moves, depth, turn):
+    """Searches every root move to the given depth; returns (score, best move)."""
+    alpha, bestMove = -INFINITY, moves[0]
+    for move in moves:
         gs.makeMove(move)
-        nextMoves = gs.getValidMoves()
-        score = -findMoveNegaMax(gs, nextMoves, depth-1, -turnMultiplier)
-        if score > maxScore:
-            maxScore = score
-            if depth == DEPTH:
-                nextMove = move
+        nextMoves = gs.getValidMoves() if depth > 1 else None
+        score = -negamax(gs, nextMoves, depth - 1, 1, -INFINITY, -alpha, -turn)
         gs.undoMove()
-    return maxScore
+        if score > alpha:
+            alpha, bestMove = score, move
+    return alpha, bestMove
 
-def findMoveNegaMaxAlphaBeta(gs, validMoves, depth, alpha, beta, turnMultiplier):
-    global nextMove, counter
+
+def checkTime():
+    # Reading the clock costs time too, so only do it every 1024 nodes.
+    if _deadline is not None and counter & 1023 == 0 and time.perf_counter() > _deadline:
+        raise SearchTimeout
+
+
+def negamax(gs, validMoves, depth, ply, alpha, beta, turnMultiplier):
+    """
+    Alpha-beta search. validMoves are the legal moves of this position, or
+    None at depth 0, where quiescence search takes over. ply is the distance
+    from the root.
+    """
+    global counter
     counter += 1
+    checkTime()
+
     if depth == 0:
-        return turnMultiplier * scoreBoard(gs)
+        return quiesce(gs, ply, alpha, beta, turnMultiplier)
 
     # No legal moves: checkmate if in check, otherwise stalemate.
     if not validMoves:
-        return -CHECKMATE if gs.inCheck() else STALEMATE
+        return -(CHECKMATE - ply) if gs.inCheck() else STALEMATE
 
-    #move ordering for alpha Beta Pruning -- implement later
     validMoves.sort(key=lambda move: -scoreMove(move, gs))
-
-
-    maxScore = -CHECKMATE
+    best = -INFINITY
     for move in validMoves:
         gs.makeMove(move)
-        # A leaf (depth 0) only evaluates the board, so don't build its move list.
+        # Depth-0 children go to quiescence search, which builds its own moves.
         nextMoves = gs.getValidMoves() if depth > 1 else None
-        score = -findMoveNegaMaxAlphaBeta(gs, nextMoves, depth-1, -beta, -alpha, -turnMultiplier)
-        if score > maxScore:
-            maxScore = score
-            if depth == DEPTH:
-                nextMove = move
+        score = -negamax(gs, nextMoves, depth - 1, ply + 1, -beta, -alpha, -turnMultiplier)
         gs.undoMove()
-        if maxScore > alpha: #pruning out bad cses
-            alpha = maxScore
-        if alpha >= beta:
-            break
+        if score > best:
+            best = score
+            if score > alpha:
+                alpha = score
+                if alpha >= beta:
+                    break
+    return best
 
 
-    return maxScore
+def quiesce(gs, ply, alpha, beta, turnMultiplier):
+    """
+    Quiescence search: before trusting the evaluation, play out captures until
+    the position is quiet. This stops the engine from thinking it won material
+    when the reply recaptures (the horizon effect).
+    """
+    global counter
+    counter += 1
+    checkTime()
 
+    if ply >= MAX_PLY:
+        return turnMultiplier * evaluate(gs.board)
 
+    if gs.inCheck():
+        # In check the side to move can't "stand pat", so every legal reply is
+        # searched; having none is checkmate.
+        moves = gs.getValidMoves()
+        if not moves:
+            return -(CHECKMATE - ply)
+        moves.sort(key=lambda move: -scoreMove(move, gs))
+        best = -INFINITY
+        for move in moves:
+            gs.makeMove(move)
+            score = -quiesce(gs, ply + 1, -beta, -alpha, -turnMultiplier)
+            gs.undoMove()
+            if score > best:
+                best = score
+                if score > alpha:
+                    alpha = score
+                    if alpha >= beta:
+                        break
+        return best
 
-#score the board based on material
-#a pos score is good to move for night
+    # "Stand pat": the side to move can usually avoid capturing, so the
+    # static evaluation is a lower bound on its score.
+    standPat = turnMultiplier * evaluate(gs.board)
+    if standPat >= beta:
+        return standPat
+    if standPat > alpha:
+        alpha = standPat
+    best = standPat
+
+    # Captures and queen promotions only, checked for legality one at a time.
+    candidates = [m for m in gs.getAllPossibleMovees()
+                  if m.pieceCaptured != "--" or (m.isPawnPromotion and m.promotionChoice == 'Q')]
+    candidates.sort(key=lambda move: -scoreMove(move, gs))
+    moverIsWhite = gs.whiteToMove
+    for move in candidates:
+        gs.makeMove(move)
+        kingRow, kingCol = gs.whiteKingLocation if moverIsWhite else gs.blackKingLocation
+        if gs.isSquareAttacked(kingRow, kingCol, byWhite=not moverIsWhite):
+            gs.undoMove()  # illegal: leaves our own king in check
+            continue
+        score = -quiesce(gs, ply + 1, -beta, -alpha, -turnMultiplier)
+        gs.undoMove()
+        if score > best:
+            best = score
+            if score > alpha:
+                alpha = score
+                if alpha >= beta:
+                    break
+    return best
+
 
 def scoreBoard(gs):
+    """Static evaluation in centipawns from White's point of view."""
     # Checkmate and stalemate are scored by the search when a node has no legal
-    # moves. Leaf nodes don't generate moves, so gs.checkMate/staleMate may be
-    # stale here and must not be read.
-    score = 0
-    for row in range(len(gs.board)):
-        for col in range(len(gs.board[row])):
-            square = gs.board[row][col]
-            if square != "--":
-                pieceType = square[1]
-                isWhite = square[0] == 'w'
-                material = pieceScore[pieceType]
-                positionScore = 0
-                if pieceType in piecePositionScores:
-                    posTable = piecePositionScores[pieceType]
-                    positionScore = posTable[7 - row][col] if isWhite else posTable[row][col]
-                total = material + 0.01 * positionScore
-                score += total if isWhite else -total
+    # moves; gs.checkMate/staleMate may be stale here and must not be read.
+    return evaluate(gs.board)
 
-    return score
-
-# Material-only backup
-
-def scoreMaterial(board):
-    score = 0
-    for row in board:
-        for square in row:
-            if square != "--":
-                value = pieceScore[square[1]]
-                score += value if square[0] == 'w' else -value
-    return score
 
 def scoreMove(move, gs):
+    """Move-ordering score: likely-good moves first, so alpha-beta prunes more."""
     score = 0
     if move.pieceCaptured != '--':
         # MVV-LVA: More valuable victim, less valuable attacker
         score += 10 * pieceScore[move.pieceCaptured[1]] - pieceScore[move.pieceMoved[1]]
-    if move.pieceMoved[1] == 'p' and move.endRow in [0, 7]:
+    if move.isPawnPromotion and move.promotionChoice == 'Q':
         score += 9  # promotion
     if move.pieceMoved[1] == 'p' and move.startCol != move.endCol:
         score += 2  # pawn capture
