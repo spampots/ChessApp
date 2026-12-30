@@ -330,10 +330,8 @@ def test_opening_name_appears_and_goes_away_with_undo(screen, engine):
     assert view.game.openingName() == ""
 
 
-@needsEngine
+@pytest.mark.skipif(os.name != "nt", reason="other systems have other fonts, and the packaged game is for Windows")
 def test_opening_names_fit_in_the_side_panel(screen):
-    if not p.font.match_font("segoeui"):
-        pytest.skip("widths are only known for the font the Windows game uses")
     names = [line.split(" = ")[0] for line in open(theme.resourcePath("cpp/openings.txt"), encoding="utf-8")
              if " = " in line]
     for name in names:
