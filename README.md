@@ -1,7 +1,7 @@
 # Chess engine
 
 A chess engine with a desktop game. A web version is planned. The engine exists
-in two versions with the same search and evaluation:
+in two versions with the same evaluation:
 
 - **C++ (`cpp/`)** is the one that plays. It uses bitboards and speaks UCI, the
   standard protocol for chess engines.
@@ -23,8 +23,11 @@ cpp/src/
   bitboard    attack tables and magic bitboards
   position    the board, FEN, make/undo and the running evaluation
   movegen     move generation and perft
-  search      the same search as engine/search.py
+  search      iterative deepening alpha-beta, and the ways it skips work
+  transposition  the table of earlier search results
+  book        plays and names known openings
   uci         the UCI program and the benchmark
+cpp/openings.txt  the opening book
 gui/
   main.py     starts the desktop game; menus and the main loop
   game_screen.py  the board, side panel, clicks and dragging
@@ -87,6 +90,35 @@ go movetime 1000
 It prints an `info` line with the depth, score and best line after each depth,
 then `bestmove`. `go perft 5`, `fen` and `eval` are there for debugging, and
 `chess-engine bench 6` measures speed. Any UCI chess program can run it too.
+
+### How it searches
+
+Iterative deepening over alpha-beta (principal variation search with aspiration
+windows), then a quiescence search that plays out captures. To look deeper in the
+same time it uses:
+
+- a **transposition table**, so positions reached by different move orders are
+  searched once
+- **move ordering** by the table's move, captures, killer moves and history
+- **late move reductions**: moves unlikely to matter get a shallower look first
+- **null-move pruning**: if passing the turn is already good enough, stop there
+
+[RESULTS.md](RESULTS.md) has what each one gained. UCI options: `Hash` (table size in
+MB), `OwnBook`, and `Plain`, which turns off everything that can change a score so
+the tests can compare it exactly with the Python engine.
+
+### Opening book
+
+The engine can play its first moves from `cpp/openings.txt`, choosing at random so
+that games differ. The desktop game turns this on. Elsewhere it is off until you
+send `setoption name OwnBook value true`, so benchmarks and matches stay
+repeatable. To add an opening, add a line to the file and rebuild the engine:
+
+```
+Sicilian Defense: Najdorf = e2e4 c7c5 g1f3 d7d6 d2d4 c5d4 f3d4 g8f6 b1c3 a7a6
+```
+
+A `?` after a move means the engine knows how to answer it but never plays it.
 
 From Python:
 

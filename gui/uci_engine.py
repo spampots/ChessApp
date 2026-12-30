@@ -26,8 +26,10 @@ class UciEngine:
         self.lines = queue.Queue()
         self.thinking = False
         self.cancelled = 0  # answers still to come from searches we gave up on
+        self.opening = ""   # the opening's name, if the last answer came from the book
         threading.Thread(target=self._read, daemon=True).start()
         self._send("uci")
+        self._send("setoption name OwnBook value true")
 
     def _read(self):
         for line in self.process.stdout:
@@ -47,6 +49,7 @@ class UciEngine:
         self._send("position startpos" + (" moves " + " ".join(moves) if moves else ""))
         self._send("go " + limit)
         self.thinking = True
+        self.opening = ""
 
     def poll(self):
         """Returns the chosen move once it is ready, otherwise None."""
@@ -58,6 +61,8 @@ class UciEngine:
             if line is None:
                 self.thinking = False
                 raise EngineError("The engine stopped working")
+            if line.startswith("info string opening ") and not self.cancelled:
+                self.opening = line.removeprefix("info string opening ")
             if line.startswith("bestmove"):
                 if self.cancelled:
                     self.cancelled -= 1

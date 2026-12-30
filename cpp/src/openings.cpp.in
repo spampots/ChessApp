@@ -1,0 +1,4 @@
+// CMake fills in the text of openings.txt and compiles the result.
+#include "book.h"
+
+const char* const OPENINGS_TEXT = R"OPENINGS(@OPENINGS@)OPENINGS";

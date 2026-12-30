@@ -308,3 +308,33 @@ def test_window_fits_on_small_screens(desktop):
 
 def test_window_is_full_size_when_there_is_room():
     assert window.windowSize((1707, 960)) == (window.WIDTH, window.HEIGHT)
+
+
+@needsEngine
+def test_opening_name_appears_and_goes_away_with_undo(screen, engine):
+    view = GameScreen(screen, Game("w", "depth 1"), engine, False)
+    for uci in ["e2e4", "c7c5"]:
+        view.game.playUci(uci)
+    assert view.game.openingName() == ""
+    drag(view, "g1", "f3")
+    waitForEngine(view, 4)
+    assert view.game.openingName().startswith("Sicilian Defense")
+    drag(view, "a2", "a3")  # leaves the book: the name stays
+    waitForEngine(view, 6)
+    assert view.game.openingName().startswith("Sicilian Defense")
+    view.draw()
+    press(view, p.K_LEFT)
+    press(view, p.K_LEFT)
+    assert view.game.uciMoves() == ["e2e4", "c7c5"] and view.game.openingName() == ""
+    press(view, p.K_r)
+    assert view.game.openingName() == ""
+
+
+@needsEngine
+def test_opening_names_fit_in_the_side_panel(screen):
+    names = [line.split(" = ")[0] for line in open(theme.resourcePath("cpp/openings.txt"), encoding="utf-8")
+             if " = " in line]
+    for name in names:
+        family, _, variation = name.partition(": ")
+        assert theme.font(17, True).size(family)[0] <= game_screen.PANEL.width - 28, name
+        assert theme.font(15).size(variation)[0] <= game_screen.PANEL.width - 28, name

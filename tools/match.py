@@ -18,6 +18,7 @@ import argparse
 import math
 import os
 import pathlib
+import random
 import subprocess
 import sys
 import time
@@ -30,14 +31,17 @@ from engine.board import GameState  # noqa: E402
 
 MAX_PLIES = 400
 
-# Each is played twice, with colors swapped.
-OPENINGS = [
-    "e2e4 e7e5 g1f3 b8c6", "e2e4 c7c5 g1f3 d7d6", "d2d4 d7d5 c2c4 e7e6", "d2d4 g8f6 c2c4 g7g6",
-    "e2e4 e7e6 d2d4 d7d5", "e2e4 c7c6 d2d4 d7d5", "c2c4 e7e5 b1c3 g8f6", "g1f3 d7d5 g2g3 g8f6",
-    "e2e4 d7d5 e4d5 d8d5", "d2d4 g8f6 c2c4 e7e6", "e2e4 e7e5 f1c4 g8f6", "d2d4 d7d5 g1f3 g8f6",
-    "e2e4 g7g6 d2d4 f8g7", "b2b3 e7e5 c1b2 b8c6", "e2e4 c7c5 b1c3 b8c6", "f2f4 d7d5 g1f3 g8f6",
-    "e2e4 e7e5 g1f3 g8f6", "d2d4 f7f5 g2g3 g8f6", "c2c4 c7c5 g1f3 b8c6", "e2e4 b8c6 d2d4 d7d5",
-]
+OPENING_PLIES = 8
+
+
+def loadOpenings():
+    """The first moves of the lines in the opening book, without the ones that have weak moves."""
+    path = pathlib.Path(__file__).resolve().parent.parent / "cpp" / "openings.txt"
+    lines = [line.split(" = ")[1].split() for line in path.read_text(encoding="utf-8").splitlines() if " = " in line]
+    starts = {" ".join(moves[:OPENING_PLIES]) for moves in lines if len(moves) >= OPENING_PLIES}
+    openings = sorted(start for start in starts if "?" not in start)
+    random.Random(1).shuffle(openings)  # mixed, but the same every time
+    return openings
 
 
 class PythonEngine:
@@ -183,7 +187,8 @@ def main():
     if args.stockfish_elo:
         optionsB = {"Threads": 1, "Hash": 16, "UCI_LimitStrength": "true", "UCI_Elo": args.stockfish_elo}
     specA, specB = (resolve(args.a), args.limit_a, {}), (resolve(args.b), args.limit_b, optionsB)
-    pairs = [(opening, aIsWhite) for opening in OPENINGS for aIsWhite in (True, False)]
+    # Each opening is played twice, with colors swapped.
+    pairs = [(opening, aIsWhite) for opening in loadOpenings() for aIsWhite in (True, False)]
     jobs = [(*pairs[i % len(pairs)], specA, specB) for i in range(args.games)]
 
     start, results = time.time(), []

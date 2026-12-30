@@ -1,9 +1,11 @@
 #pragma once
 
 #include <atomic>
+#include <optional>
 #include <string>
 #include <thread>
 
+#include "book.h"
 #include "position.h"
 #include "search.h"
 
@@ -17,13 +19,16 @@ public:
     void run();
 
 private:
+    void handleOption(std::istringstream& args);
     void handlePosition(std::istringstream& args);
     void handleGo(std::istringstream& args);
+    bool playFromBook();
     void startSearch(const SearchLimits& limits, bool infinite);
     void stopSearch();
 
     Position pos_;
     Searcher searcher_;
+    std::optional<Book> book_;  // empty unless the OwnBook option is on
     std::thread thread_;
     std::atomic<bool> stop_{false};
 };

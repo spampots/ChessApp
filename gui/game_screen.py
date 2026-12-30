@@ -6,7 +6,7 @@ from gui.theme import ICON, IMAGE, drawButton, drawText
 from gui.window import BOARD_SIZE, HEIGHT, MAX_FPS, SQ_SIZE, WIDTH, mousePos, show
 
 ANIMATION_FRAMES = 12
-MOVE_ROWS = 12  # full moves visible in the move list
+ROW_HEIGHT = 31  # of the move list
 
 PANEL = p.Rect(BOARD_SIZE + 16, 16, WIDTH - BOARD_SIZE - 32, HEIGHT - 32)
 
@@ -143,7 +143,7 @@ class GameScreen:
         if not self.engine.thinking:
             self.engine.startThinking(self.game.uciMoves(), self.game.engineLimit)
         elif reply := self.engine.poll():
-            self.animateMove(self.game.playUci(reply))
+            self.animateMove(self.game.playUci(reply, self.engine.opening))
 
     # ---- Drawing the board ----
 
@@ -297,9 +297,17 @@ class GameScreen:
         if not notation:
             drawText(self.screen, "No moves yet", 17, theme.MUTED_TEXT, center=rect.center)
             return
-        firstRow = max(0, (len(notation) + 1) // 2 - MOVE_ROWS)  # keep the latest moves in view
+        top = rect.y + 8
+        if opening := self.game.openingName():
+            family, _, variation = opening.partition(": ")
+            drawText(self.screen, family, 17, theme.TEXT, bold=True, topleft=(rect.x + 14, top))
+            drawText(self.screen, variation, 15, theme.MUTED_TEXT, topleft=(rect.x + 14, top + 23))
+            top += 50 if variation else 30
+
+        rows = (rect.bottom - top) // ROW_HEIGHT
+        firstRow = max(0, (len(notation) + 1) // 2 - rows)  # keep the latest moves in view
         for i in range(firstRow * 2, len(notation)):
-            y = rect.y + 24 + (i // 2 - firstRow) * 31
+            y = top + ROW_HEIGHT // 2 + (i // 2 - firstRow) * ROW_HEIGHT
             if i % 2 == 0:
                 drawText(self.screen, f"{i // 2 + 1}.", 17, theme.MUTED_TEXT, midleft=(rect.x + 14, y))
             latest = i == len(notation) - 1

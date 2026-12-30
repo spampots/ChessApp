@@ -160,8 +160,8 @@ rating, and it applies at about 1 s per move.
 
 ## C++ port
 
-The C++ engine uses bitboards but keeps the Python engine's search and evaluation, so the port can be
-checked against it exactly.
+The C++ engine uses bitboards. This first version kept the Python engine's search and evaluation, so the
+port could be checked against it exactly.
 
 **Move generation.** Perft matches the published counts on all six positions at every depth tried, about
 1.45 billion positions at the deepest levels, at 17 to 26 million nodes/s:
@@ -198,5 +198,43 @@ to give an Elo difference, so it was rated against Stockfish with the same setup
 | 2000 | 40 | 17 / 13 / 10 | 55.0% | **2035 ± 108 (1927 to 2143)** |
 
 That is about 520 Elo above the Python engine at the same 1 s per move. Other work was running on the
-machine during this match, which may have cost both engines some speed. The engine cannot see
-repetitions yet, so some of the draws may be games it could have won.
+machine during this match, which may have cost both engines some speed. This version could not see
+repetitions, so some of the draws may be games it could have won.
+
+## Search improvements in the C++ engine
+
+Five changes, added one at a time. Each version played the one before it.
+
+- **Settings:** 0.1 s per move, 262 openings from the opening book cut to 8 plies, each played with both
+  colors, 7 games at a time.
+- **Bench:** `chess-engine bench 9`, all six positions searched 9 plies deep.
+
+| Version | W / L / D | Elo gain (95% interval) | Bench nodes | Bench time |
+|---|---|---|---|---|
+| C++ port | | | 1,010,632,077 | 189.1 s |
+| + Transposition table, repetition detection | 106 / 21 / 73 | +158 (+120 to +199) | 177,009,943 | 31.0 s |
+| + Killer moves and history | 170 / 79 / 151 | +80 (+54 to +108) | 94,357,294 | 16.4 s |
+| + Principal variation search, late move reductions | 126 / 20 / 54 | +205 (+163 to +254) | 4,967,074 | 1.02 s |
+| + Null-move pruning | 95 / 44 / 61 | +91 (+51 to +133) | 2,592,512 | 0.51 s |
+| + Aspiration windows | 141 / 119 / 140 | +19 (-8 to +47) | 2,488,731 | 0.50 s |
+
+The aspiration window result is not conclusive, since its interval includes zero.
+
+Late move reductions and null-move pruning look at some moves less deeply, so the last three versions
+see slightly less at the same depth. The matches are what show that the trade is worth it. After 1. e4,
+the engine now reaches depth 14 in one second, where the port reached depth 6.
+
+**Correctness.** With the `Plain` option on, everything that can change a score is off. In that mode the
+engine gave exactly the port's scores on 400 random positions searched to depth 6 (2,358 scores, 13
+positions with a mate). The test suite makes the same comparison with the Python engine.
+
+**Rating.** Against Stockfish 19 as before, at 1 s per move, with openings from the same 262:
+
+| Stockfish level | Games | W / L / D | Score | This rating predicts |
+|---|---|---|---|---|
+| 2400 | 40 | 26 / 11 / 3 | 68.8% | 76.2% |
+| 2550 | 80 | 46 / 28 / 6 | 61.3% | 57.5% |
+| **Both combined** | **120** | | | **2603 ± 66 (2537 to 2668)** |
+
+That is about 570 above the port. As before, it is on the CCRL computer-engine scale that Stockfish's
+setting is tied to, not a human rating.

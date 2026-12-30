@@ -1,8 +1,10 @@
 #include "uci.h"
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <iostream>
 #include <mutex>
 #include <sstream>
@@ -71,12 +73,20 @@ void Uci::run() {
         args >> command;
 
         if (command == "uci") {
-            printLine("id name ChessApp C++\nid author spampots\nuciok");
+            // The book is off by default, so that matches and tests are repeatable.
+            printLine("id name ChessApp C++\nid author spampots\n"
+                      "option name Hash type spin default " + std::to_string(DEFAULT_HASH_MB) + " min 1 max 1024\n"
+                      "option name OwnBook type check default false\n"
+                      "option name Plain type check default false\nuciok");
         } else if (command == "isready") {
             printLine("readyok");
+        } else if (command == "setoption") {
+            stopSearch();
+            handleOption(args);
         } else if (command == "ucinewgame") {
             stopSearch();
             pos_ = Position();
+            searcher_.newGame();
         } else if (command == "position") {
             stopSearch();
             handlePosition(args);
@@ -87,14 +97,38 @@ void Uci::run() {
             stopSearch();
         } else if (command == "quit") {
             return;
-        } else if (command == "fen") {  // this and "eval" are extras, not part of UCI
+        } else if (command == "fen") {  // this, "key" and "eval" are extras, not part of UCI
             stopSearch();
             printLine(pos_.fen());
+        } else if (command == "key") {
+            stopSearch();
+            printLine("key " + std::to_string(pos_.key()));
         } else if (command == "eval") {
             stopSearch();
             printLine("eval cp " + std::to_string(pos_.evaluate()) + " (White's side)");
         }
         // UCI says to ignore anything unknown.
+    }
+}
+
+// setoption name Hash|OwnBook|Plain value <value>
+void Uci::handleOption(std::istringstream& args) {
+    std::string token, name, value;
+    args >> token >> name >> token >> value;
+    // UCI option names are not case-sensitive.
+    std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return std::tolower(c); });
+    if (name == "hash") {
+        searcher_.setHashSize(std::clamp(std::atoi(value.c_str()), 1, 1024));
+    } else if (name == "plain") {  // for tests: see search.h
+        searcher_.setPlain(value == "true");
+    } else if (name == "ownbook" && value != "true") {
+        book_.reset();
+    } else if (name == "ownbook" && !book_) {
+        try {
+            book_.emplace(OPENINGS_TEXT);
+        } catch (const std::invalid_argument& error) {
+            printLine(std::string("info string invalid opening book: ") + error.what());
+        }
     }
 }
 
@@ -162,7 +196,23 @@ void Uci::handleGo(std::istringstream& args) {
         const Color us = pos_.sideToMove();
         limits.timeMs = timeForMove(remaining[us], increment[us], movesToGo);
     }
+    // "infinite" asks for analysis, so it always searches.
+    if (!infinite && book_ && playFromBook()) return;
     startSearch(limits, infinite);
+}
+
+// Answers with a book move if there is one. Returns whether it did.
+bool Uci::playFromBook() {
+    const Move move = book_->pick(pos_);
+    if (!move) return false;
+    // Name the opening this move leads to, or failing that, the one so far.
+    Position next = pos_;
+    next.makeMove(move);
+    std::string name = book_->openingName(next);
+    if (name.empty()) name = book_->openingName(pos_);
+    if (!name.empty()) printLine("info string opening " + name);
+    printLine("bestmove " + move.uci());
+    return true;
 }
 
 void Uci::startSearch(const SearchLimits& limits, bool infinite) {
@@ -192,13 +242,13 @@ void runBench(int depth) {
         {"pos6", "r4rk1/1pp1qppp/p1np1n2/2b1p1B1/2B1P1b1/P1NP1N2/1PP1QPPP/R4RK1 w - - 0 10"},
     };
     const std::atomic<bool> stop{false};
-    Searcher searcher;
     std::uint64_t totalNodes = 0;
     double totalSeconds = 0;
 
     std::printf("%-10s%7s%14s%10s%14s\n", "position", "best", "nodes", "time", "nodes/s");
     for (auto [name, fen] : positions) {
         Position pos{std::string(fen)};
+        Searcher searcher;  // a fresh one each time, so the results don't affect each other
         const auto start = std::chrono::steady_clock::now();
         const Move best = searcher.findBestMove(pos, {depth, 0}, stop);
         const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();

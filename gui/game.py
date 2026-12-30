@@ -17,6 +17,7 @@ class Game:
     def restart(self):
         self.gs = GameState()
         self.notation = []  # the moves so far, as shown in the move list
+        self.openings = []  # the opening's name after each move, "" if not known yet
         self._refresh()
 
     def _refresh(self):
@@ -39,16 +40,21 @@ class Game:
         """Usually one move, but four when a pawn promotes (one per piece)."""
         return [m for m in self.movesFrom(start) if (m.endRow, m.endCol) == end]
 
-    def play(self, move):
+    def play(self, move, opening=""):
+        """opening: the opening's name if the engine just recognized it."""
+        self.openings.append(opening or self.openingName())
         self.notation.append(san(self.gs, move, self.validMoves))
         self.gs.makeMove(move)
         self._refresh()
 
-    def playUci(self, text):
+    def playUci(self, text, opening=""):
         """Plays a move given in UCI notation and returns it."""
         move = next(m for m in self.validMoves if m.uci() == text)
-        self.play(move)
+        self.play(move, opening)
         return move
+
+    def openingName(self):
+        return self.openings[-1] if self.openings else ""
 
     def undo(self):
         """Takes back the last move. Against the engine, goes back to the player's own turn."""
@@ -62,6 +68,7 @@ class Game:
     def _undoOne(self):
         self.gs.undoMove()
         self.notation.pop()
+        self.openings.pop()
 
     def uciMoves(self):
         return [m.uci() for m in self.gs.movelog]

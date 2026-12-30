@@ -18,6 +18,7 @@ import pytest
 from engine import search
 from engine.board import GameState, STARTING_FEN
 from engine.evaluation import evaluate
+from engine.rules import positionKey
 from test_perft import POSITIONS
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -131,6 +132,8 @@ def test_position_moves_match_python(uci):
     pytest.param(random_positions(40, seed=3), 2, id="random-games"),
 ])
 def test_search_scores_match_python(uci, fens, depth):
+    # "Plain" turns off everything the Python engine does not have.
+    uci.send("setoption name Plain value true")
     for fen in fens:
         gs = GameState(fen)
         expected = []
@@ -204,3 +207,158 @@ def test_bad_fen_is_reported_and_ignored(uci, fen):
 def test_castling_rights_without_a_rook_are_dropped(uci):
     uci.send("position fen 4k3/8/8/8/8/8/8/4K2R w KQkq - 0 1")
     assert uci.ask("fen") == "4k3/8/8/8/8/8/8/4K2R w K - 0 1"
+
+
+# ---- Search improvements ----
+
+def test_key_depends_only_on_the_position(uci):
+    # makeMove() updates the key as it goes. It must equal the key of the same
+    # position set up from scratch, and differ from every other position's.
+    rng, keys = random.Random(3), {}
+    for _ in range(20):
+        gs, played = GameState(), []
+        while len(played) < 80 and (moves := gs.getValidMoves()):
+            move = rng.choice(moves)
+            gs.makeMove(move)
+            played.append(move.uci())
+            uci.send("position startpos moves " + " ".join(played))
+            key = uci.ask("key")
+            uci.send(f"position fen {gs.getFen()}")
+            assert uci.ask("key") == key, gs.getFen()
+            assert keys.setdefault(key, positionKey(gs)) == positionKey(gs)
+
+
+def test_finds_a_draw_by_repetition(uci):
+    # White is far behind and about to be mated, but can check forever with
+    # Qe8+ Kh7, Qh5+ Kg8.
+    uci.send("position fen 6k1/6p1/8/7Q/8/1q6/r7/6K1 w - - 0 1")
+    assert uci.scores(8)[-1] == "cp 0"
+
+
+def test_avoids_a_draw_by_repetition_when_winning(uci):
+    # White is a rook up. The position after Kf1-e1 has occurred twice already.
+    fen = "4k3/8/8/8/8/8/8/R4K2 w - - 0 1"
+    shuffle = "f1e1 e8d8 e1f1 d8e8 f1e1 e8d8 e1f1 d8e8"
+    uci.send(f"position fen {fen} moves {shuffle}")
+    assert uci.ask("go depth 6", "bestmove") != "bestmove f1e1"
+
+
+def test_knows_the_50_move_rule(uci):
+    # The rook can't force mate within the one move left.
+    uci.send("position fen 4k3/8/8/8/8/8/8/R4K2 w - - 98 80")
+    assert uci.scores(6)[-1] == "cp 0"
+    # Checkmate on the very last move still counts.
+    uci.send("position fen 6k1/5ppp/8/8/8/8/8/R4K2 w - - 99 80")
+    assert uci.scores(4)[-1] == "mate 1"
+
+
+@pytest.mark.parametrize("fen,mate", [
+    ("r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq - 4 4", 1),
+    ("kbK5/pp6/1P6/8/8/8/8/R7 w - - 0 1", 2),                                # Morphy
+    ("r5rk/5p1p/5R2/4B3/8/8/7P/7K w - - 0 1", 3),
+])
+def test_finds_forced_mates(uci, fen, mate):
+    uci.send(f"position fen {fen}")
+    assert uci.scores(9)[-1] == f"mate {mate}"
+
+
+def test_hash_size_can_be_changed(uci):
+    uci.send("setoption name Hash value 1", "position startpos")
+    assert uci.ask("go depth 6", "bestmove") != "bestmove (none)"
+
+
+# ---- Opening book ----
+
+def bookLines():
+    text = (ROOT / "cpp" / "openings.txt").read_text(encoding="utf-8")
+    lines = [line for line in text.splitlines() if line and not line.startswith("#")]
+    return [(name, moves.split()) for name, moves in (line.split(" = ") for line in lines)]
+
+
+@pytest.fixture
+def book(uci):
+    uci.send("setoption name OwnBook value true")
+    yield uci
+    uci.send("setoption name OwnBook value false")
+
+
+def test_book_lines_are_legal():
+    for name, moves in bookLines():
+        gs = GameState()
+        for text in moves:
+            move = next((m for m in gs.getValidMoves() if m.uci() == text.rstrip("?")), None)
+            assert move, f"{text} is illegal in {name}"
+            gs.makeMove(move)
+
+
+def test_book_is_built_in_and_every_position_is_found(book):
+    positions = set()
+    for _, moves in bookLines():
+        for i in range(len(moves)):
+            if not moves[i].endswith("?"):
+                positions.add(" ".join(moves[:i]).replace("?", ""))
+    assert len(positions) > 2000
+    for played in positions:
+        book.send("position startpos moves " + played, "go depth 1")
+        lines = book.until("bestmove")
+        # Book answers come without a search, so without "info depth" lines.
+        assert not any(line.startswith("info depth") for line in lines), played
+
+
+def test_book_varies_its_moves(book):
+    book.send("position startpos")
+    first = {book.ask("go depth 1", "bestmove") for _ in range(200)}
+    assert {"bestmove e2e4", "bestmove d2d4"} <= first
+
+
+@pytest.mark.parametrize("played,weak,reply", [
+    ("e2e4 e7e5 g1f3", {"f7f5", "f7f6", "d8f6", "d8e7", "d7d5"}, None),   # Latvian, Damiano and others
+    ("e2e4 e7e5", {"d1h5", "f2f4", "d1f3"}, None),                         # Wayward Queen, King's Gambit
+    ("e2e4 e7e5 d1h5", set(), {"b8c6"}),                                   # but it knows what to answer
+    ("d2d4 e7e5", set(), {"d4e5"}),
+])
+def test_book_answers_weak_moves_but_never_plays_them(book, played, weak, reply):
+    book.send("position startpos moves " + played)
+    answers = {book.ask("go depth 1", "bestmove").split()[1] for _ in range(300)}
+    assert not answers & weak
+    assert reply is None or answers == reply
+
+
+def test_book_finds_transpositions(book):
+    # The Queen's Gambit Declined by a move order that no line uses.
+    book.send("position startpos moves c2c4 e7e6 d2d4 d7d5", "go depth 1")
+    assert any("info string opening Queen's Gambit Declined" in line for line in book.until("bestmove"))
+
+
+@pytest.mark.parametrize("moves,name", [
+    ("e2e4 c7c5", "Sicilian Defense"),
+    ("e2e4 c7c5 g1f3 d7d6 d2d4 c5d4 f3d4 g8f6 b1c3 g7g6", "Sicilian Defense: Dragon"),
+    ("e2e4 e7e5 g1f3 b8c6 f1b5", "Ruy Lopez"),
+])
+def test_book_names_openings_as_soon_as_they_are_clear(book, moves, name):
+    book.send("position startpos moves " + moves, "go depth 1")
+    opening = next(line for line in book.until("bestmove") if "opening" in line)
+    assert opening.removeprefix("info string opening ").startswith(name)
+
+
+def test_book_does_not_guess_a_name_too_early(book):
+    book.send("position startpos")
+    for _ in range(20):
+        book.send("go depth 1")
+        lines = book.until("bestmove")
+        if lines[-1] in ("bestmove e2e4", "bestmove d2d4"):  # these could become almost anything
+            assert not any("opening" in line for line in lines)
+
+
+def test_engine_searches_outside_the_book_and_when_it_is_off(uci):
+    uci.send("position startpos", "go depth 2")
+    assert any(line.startswith("info depth") for line in uci.until("bestmove"))
+    uci.send("setoption name OwnBook value true", "position startpos moves a2a3 a7a6", "go depth 2")
+    assert any(line.startswith("info depth") for line in uci.until("bestmove"))
+    uci.send("setoption name OwnBook value false")
+
+
+def test_infinite_analysis_ignores_the_book(book):
+    book.send("position startpos", "go infinite")
+    book.until("info depth 3")
+    book.ask("stop", "bestmove")

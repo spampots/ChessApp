@@ -2,6 +2,7 @@
 // plus making and undoing moves.
 #pragma once
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -29,11 +30,20 @@ public:
     Color sideToMove() const { return side_; }
     int castlingRights() const { return state_.castling; }
     Square enPassantSquare() const { return state_.enPassant; }
+    int halfmoveClock() const { return state_.halfmoveClock; }
+
+    // A 64-bit fingerprint of everything that counts as "the same position" for
+    // repetition: pieces, side to move, castling rights and possible en passant.
+    std::uint64_t key() const { return state_.key; }
+
+    // Whether to score this position as a draw by repetition, `ply` moves into a search.
+    bool isRepetition(int ply) const;
 
     Bitboard pieces(Color c) const { return byColor_[c]; }
     Bitboard pieces(Color c, PieceType p) const { return byColor_[c] & byType_[p]; }
     Bitboard occupied() const { return byColor_[WHITE] | byColor_[BLACK]; }
     PieceType pieceOn(Square s) const { return board_[s]; }
+    bool hasPieces(Color c) const { return pieces(c) & ~(byType_[PAWN] | byType_[KING]); }
     Square kingSquare(Color c) const { return lsb(pieces(c, KING)); }
 
     bool isAttacked(Square s, Color by) const;
@@ -46,6 +56,10 @@ public:
     void undoMove(Move m);
     bool lastMoveWasLegal() const { return !isAttacked(kingSquare(~side_), side_); }
 
+    // Passes the turn without moving. Not legal in chess, but useful in search.
+    void makeNullMove();
+    void undoNullMove();
+
     // Centipawns from White's point of view.
     int evaluate() const;
 
@@ -55,11 +69,13 @@ private:
         Square enPassant = NO_SQUARE;
         int halfmoveClock = 0;
         PieceType captured = NO_PIECE;  // by the move that led here
+        std::uint64_t key = 0;
     };
 
     void placePiece(Color c, PieceType p, Square s);
     void removePiece(Color c, PieceType p, Square s);
     void validate() const;
+    std::uint64_t enPassantKey() const;
 
     Bitboard byType_[6] = {};
     Bitboard byColor_[2] = {};

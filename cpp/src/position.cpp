@@ -26,6 +26,30 @@ constexpr auto RIGHTS_KEPT = [] {
     return kept;
 }();
 
+// Zobrist hashing: a random number for each piece on each square and for each
+// other detail. A position's key is all of its numbers combined with XOR, so a
+// move only has to XOR in the few that changed.
+struct ZobristKeys {
+    std::uint64_t piece[2][6][64], castling[16], enPassantFile[8], blackToMove;
+};
+constexpr ZobristKeys KEYS = [] {
+    std::uint64_t seed = 2026;
+    auto next = [&seed] {  // the SplitMix64 generator
+        std::uint64_t z = (seed += 0x9E3779B97F4A7C15ULL);
+        z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
+        z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
+        return z ^ (z >> 31);
+    };
+    ZobristKeys keys{};
+    for (auto& color : keys.piece)
+        for (auto& piece : color)
+            for (auto& key : piece) key = next();
+    for (auto& key : keys.castling) key = next();
+    for (auto& key : keys.enPassantFile) key = next();
+    keys.blackToMove = next();
+    return keys;
+}();
+
 [[noreturn]] void badFen(const std::string& why) { throw std::invalid_argument(why); }
 
 // The rook's move when the king castles, given the king's destination.
@@ -45,6 +69,7 @@ void Position::placePiece(Color c, PieceType p, Square s) {
     score_.mg += PIECE_SQUARE[c][p][s].mg;
     score_.eg += PIECE_SQUARE[c][p][s].eg;
     phase_ += PHASE_WEIGHT[p];
+    state_.key ^= KEYS.piece[c][p][s];
 }
 
 void Position::removePiece(Color c, PieceType p, Square s) {
@@ -54,6 +79,14 @@ void Position::removePiece(Color c, PieceType p, Square s) {
     score_.mg -= PIECE_SQUARE[c][p][s].mg;
     score_.eg -= PIECE_SQUARE[c][p][s].eg;
     phase_ -= PHASE_WEIGHT[p];
+    state_.key ^= KEYS.piece[c][p][s];
+}
+
+// The en passant square only makes a position different if a pawn could capture there.
+std::uint64_t Position::enPassantKey() const {
+    const Square s = state_.enPassant;
+    if (s == NO_SQUARE || !(PAWN_ATTACKS[~side_][s] & pieces(side_, PAWN))) return 0;
+    return KEYS.enPassantFile[fileOf(s)];
 }
 
 Position::Position(const std::string& fen) {
@@ -110,6 +143,8 @@ Position::Position(const std::string& fen) {
     }
 
     validate();
+    state_.key ^= KEYS.castling[state_.castling] ^ enPassantKey();
+    if (side_ == BLACK) state_.key ^= KEYS.blackToMove;
 }
 
 void Position::validate() const {
@@ -179,6 +214,7 @@ void Position::makeMove(Move m) {
     const int up = us == WHITE ? 8 : -8;
 
     history_.push_back(state_);
+    state_.key ^= enPassantKey() ^ KEYS.castling[state_.castling];
     state_.captured = NO_PIECE;
     state_.enPassant = NO_SQUARE;
     ++state_.halfmoveClock;
@@ -205,6 +241,7 @@ void Position::makeMove(Move m) {
     state_.castling &= RIGHTS_KEPT[from] & RIGHTS_KEPT[to];
     if (us == BLACK) ++fullmoveNumber_;
     side_ = them;
+    state_.key ^= enPassantKey() ^ KEYS.castling[state_.castling] ^ KEYS.blackToMove;
 }
 
 void Position::undoMove(Move m) {
@@ -229,6 +266,35 @@ void Position::undoMove(Move m) {
 
     state_ = history_.back();
     history_.pop_back();
+}
+
+void Position::makeNullMove() {
+    history_.push_back(state_);
+    state_.key ^= enPassantKey() ^ KEYS.blackToMove;
+    state_.enPassant = NO_SQUARE;
+    state_.captured = NO_PIECE;
+    state_.halfmoveClock = 0;  // positions before the pass can't be repeated after it
+    side_ = ~side_;
+}
+
+void Position::undoNullMove() {
+    side_ = ~side_;
+    state_ = history_.back();
+    history_.pop_back();
+}
+
+bool Position::isRepetition(int ply) const {
+    // Captures and pawn moves can't be reversed, so nothing before the last one can match.
+    const int limit = std::min(state_.halfmoveClock, static_cast<int>(history_.size()));
+    int earlier = 0;
+    for (int back = 4; back <= limit; back += 2) {
+        if (history_[history_.size() - back].key != state_.key) continue;
+        // Repeating a position from within the search means it can be repeated
+        // again, so call it a draw at once. Positions from the game before the
+        // search only make a draw by the real rule: the third occurrence.
+        if (back < ply || ++earlier == 2) return true;
+    }
+    return false;
 }
 
 int Position::evaluate() const {

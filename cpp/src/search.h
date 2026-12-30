@@ -1,6 +1,9 @@
 // Search: iterative deepening over negamax with alpha-beta pruning, and a
-// quiescence search at the leaves. The same algorithm as engine/search.py, so
-// both must report the same score for the same position and depth.
+// quiescence search at the leaves.
+//
+// This is the algorithm of engine/search.py plus ways to skip work. Those that
+// can change the score are turned off by setPlain(true); both engines must then
+// report the same score for the same position and depth, which the tests check.
 #pragma once
 
 #include <atomic>
@@ -10,20 +13,34 @@
 #include <vector>
 
 #include "position.h"
+#include "transposition.h"
 
 // Mate scores are CHECKMATE minus the distance in plies, which keeps them far
 // above any normal evaluation and makes a closer mate score higher.
 constexpr int CHECKMATE = 100000;
 constexpr int MATE_THRESHOLD = CHECKMATE - 1000;
 constexpr int INFINITE_SCORE = CHECKMATE + 1;
-constexpr int STALEMATE = 0;
+constexpr int DRAW = 0;
 
 constexpr int MAX_DEPTH = 64;
 constexpr int MAX_PLY = 100;  // hard stop for very long quiescence lines
+constexpr int DEFAULT_HASH_MB = 64;
 
 struct SearchLimits {
     int depth = MAX_DEPTH;
     std::int64_t timeMs = 0;  // 0 means no time limit
+};
+
+// What the search has learned about quiet moves, to order the ones that say
+// nothing by themselves. A move that refuted one position often refutes others.
+struct MoveHistory {
+    // The last two quiet moves that caused a cutoff at each ply ("killers").
+    Move killers[MAX_DEPTH + 2][2];
+    // How often a quiet move has caused cutoffs anywhere, by side, from and to.
+    int score[2][64][64] = {};
+
+    void addCutoff(Color side, int ply, int depth, Move cutoff, const MoveList& triedBefore);
+    void newSearch();
 };
 
 // Reported after each finished depth.
@@ -47,11 +64,18 @@ public:
 
     std::uint64_t nodes() const { return nodes_; }
 
+    void setHashSize(int megabytes) { table_.resize(megabytes); }
+    void setPlain(bool plain) { plain_ = plain; }
+    void newGame() { table_.clear(); }
+
 private:
-    int searchRoot(std::vector<Move>& moves, int depth, Move& best);
-    int negamax(int depth, int ply, int alpha, int beta);
+    int searchAroundGuess(std::vector<Move>& moves, int depth, int guess);
+    int searchRoot(std::vector<Move>& moves, int depth, int alpha, int beta);
+    int searchMove(int depth, int reduction, int ply, int alpha, int beta, bool firstMove);
+    int negamax(int depth, int ply, int alpha, int beta, bool afterNullMove = false);
     int quiesce(int ply, int alpha, int beta);
 
+    int evaluate() const;  // from the side to move's point of view
     void countNode();
     double elapsedSeconds() const;
     void updatePv(int ply, Move m);
@@ -62,6 +86,9 @@ private:
     std::uint64_t nodes_ = 0;
     std::chrono::steady_clock::time_point start_;
     double timeLimit_ = 0;
+    bool plain_ = false;
+    TranspositionTable table_{DEFAULT_HASH_MB};
+    MoveHistory history_;
 
     // pv_[ply] is the best line found from that ply onward.
     Move pv_[MAX_DEPTH + 2][MAX_DEPTH + 2];
