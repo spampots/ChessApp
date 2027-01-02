@@ -26,3 +26,4 @@ gui = ["images/*.svg"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]  # the tests use tools/ too
