@@ -176,6 +176,9 @@ def main():
     parser.add_argument("--limit-a", default="1.0")
     parser.add_argument("--limit-b", default="60+0.6")
     parser.add_argument("--stockfish-elo", type=int, help="limit B's strength with UCI_Elo")
+    parser.add_argument("--options-a", nargs="*", default=[], metavar="NAME=VALUE",
+                        help="UCI options, e.g. Threads=4 (with a lower --concurrency) or Level=2")
+    parser.add_argument("--options-b", nargs="*", default=[], metavar="NAME=VALUE")
     parser.add_argument("--games", type=int, default=40)
     parser.add_argument("--concurrency", type=int, default=max(1, (os.cpu_count() or 2) // 2 - 2))
     args = parser.parse_args()
@@ -183,10 +186,11 @@ def main():
     def resolve(engine):
         return engine if engine == "python" else str(pathlib.Path(engine).resolve())
 
-    optionsB = {}
+    optionsA, optionsB = (dict(option.split("=") for option in options)
+                          for options in (args.options_a, args.options_b))
     if args.stockfish_elo:
-        optionsB = {"Threads": 1, "Hash": 16, "UCI_LimitStrength": "true", "UCI_Elo": args.stockfish_elo}
-    specA, specB = (resolve(args.a), args.limit_a, {}), (resolve(args.b), args.limit_b, optionsB)
+        optionsB |= {"Threads": 1, "Hash": 16, "UCI_LimitStrength": "true", "UCI_Elo": args.stockfish_elo}
+    specA, specB = (resolve(args.a), args.limit_a, optionsA), (resolve(args.b), args.limit_b, optionsB)
     # Each opening is played twice, with colors swapped.
     pairs = [(opening, aIsWhite) for opening in loadOpenings() for aIsWhite in (True, False)]
     jobs = [(*pairs[i % len(pairs)], specA, specB) for i in range(args.games)]

@@ -1,9 +1,10 @@
 // Search: iterative deepening over negamax with alpha-beta pruning, and a
 // quiescence search at the leaves.
 //
-// This is the algorithm of engine/search.py plus ways to skip work. Those that
-// can change the score are turned off by setPlain(true); both engines must then
-// report the same score for the same position and depth, which the tests check.
+// This is the algorithm of engine/search.py plus ways to skip work, and a plan
+// for won endings (endgame.h). Whatever can change the score is turned off by
+// setPlain(true); both engines must then report the same score for the same
+// position and depth, which the tests check.
 #pragma once
 
 #include <atomic>
@@ -29,7 +30,10 @@ constexpr int DEFAULT_HASH_MB = 64;
 struct SearchLimits {
     int depth = MAX_DEPTH;
     std::int64_t timeMs = 0;      // 0 means no time limit
-    std::int64_t softTimeMs = 0;  // start no new depth after this long; 0 means the same as timeMs
+    std::int64_t softTimeMs = 0;  // for playing on a clock: start no new depth after this long
+    int firstDepth = 1;           // more than 1 skips the shallowest searches
+    std::uint64_t nodes = 0;      // 0 means no limit; the first depth is finished in any case
+    int lines = 1;                // how many of the best moves to find
 };
 
 // What the search has learned about quiet moves, to order the ones that say
@@ -44,18 +48,22 @@ struct MoveHistory {
     void newSearch();
 };
 
-// Reported after each finished depth.
+// Reported after each finished depth, once for each line asked for.
 struct SearchInfo {
     int depth = 0;
+    int line = 1;  // 1 for the best move, 2 for the second best, ...
     int score = 0;  // centipawns from the side to move's point of view
     std::uint64_t nodes = 0;
     double seconds = 0;
     std::vector<Move> pv;  // the line the engine expects
 };
 
+// Searches on one thread. See parallel_search.h for using several.
 class Searcher {
 public:
     using InfoCallback = std::function<void(const SearchInfo&)>;
+
+    explicit Searcher(TranspositionTable& table) : table_(table) {}
 
     // Searches depth 1, 2, 3, ... and returns the best move from the deepest
     // search that finished, or an empty move if there are no legal moves.
@@ -63,15 +71,16 @@ public:
     Move findBestMove(Position& pos, const SearchLimits& limits, const std::atomic<bool>& stop,
                       const InfoCallback& onInfo = {});
 
-    std::uint64_t nodes() const { return nodes_; }
+    // The best moves from the deepest search that finished, best first.
+    const std::vector<SearchInfo>& lines() const { return lines_; }
+    std::uint64_t nodes() const { return nodes_.load(std::memory_order_relaxed); }
+    void resetNodes() { nodes_ = 0; }
 
-    void setHashSize(int megabytes) { table_.resize(megabytes); }
     void setPlain(bool plain) { plain_ = plain; }
-    void newGame() { table_.clear(); }
 
 private:
-    int searchAroundGuess(std::vector<Move>& moves, int depth, int guess);
-    int searchRoot(std::vector<Move>& moves, int depth, int alpha, int beta);
+    int searchAroundGuess(std::vector<Move>& moves, std::size_t first, int depth, int guess);
+    int searchRoot(std::vector<Move>& moves, std::size_t first, int depth, int alpha, int beta);
     int searchMove(int depth, int reduction, int ply, int alpha, int beta, bool firstMove);
     int negamax(int depth, int ply, int alpha, int beta, bool afterNullMove = false);
     int quiesce(int ply, int alpha, int beta);
@@ -86,11 +95,13 @@ private:
     Position* pos_ = nullptr;
     const std::atomic<bool>* stop_ = nullptr;
     bool stopped_ = false;  // once set, every search function returns at once
-    std::uint64_t nodes_ = 0;
+    std::atomic<std::uint64_t> nodes_{0};  // only this thread changes it, but others read it
     std::chrono::steady_clock::time_point start_;
     double timeLimit_ = 0;  // in seconds
+    std::uint64_t nodeLimit_ = 0;
+    std::vector<SearchInfo> lines_;
     bool plain_ = false;
-    TranspositionTable table_{DEFAULT_HASH_MB};
+    TranspositionTable& table_;  // shared with the other threads
     MoveHistory history_;
 
     // pv_[ply] is the best line found from that ply onward.

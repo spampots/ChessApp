@@ -1,7 +1,7 @@
 # Chess engine
 
-A chess engine with a desktop game. A web version is planned. The engine exists
-in two versions with the same evaluation:
+A chess engine with a desktop game and analysis board. A web version is planned. The engine exists
+in two versions with the same basic evaluation:
 
 - **C++ (`cpp/`)** is the one that plays. It uses bitboards and speaks UCI, the
   standard protocol for chess engines.
@@ -16,7 +16,7 @@ engine/
   search.py   iterative deepening, negamax with alpha-beta pruning, quiescence search
   evaluation.py  tapered PeSTO piece-square evaluation (centipawns)
   rules.py    checkmate, stalemate and the draw rules
-  notation.py writes moves the usual way (Nf3, exd5, O-O)
+  notation.py reads and writes moves the usual way (Nf3, exd5, O-O) and games as PGN
   perft.py    perft node counter, used to verify move generation
   bench.py    fixed-depth search benchmark (python -m engine.bench --depth 4)
 cpp/src/
@@ -24,16 +24,24 @@ cpp/src/
   position    the board, FEN, make/undo and the running evaluation
   movegen     move generation and perft
   search      iterative deepening alpha-beta, and the ways it skips work
-  transposition  the table of earlier search results
+  endgame     how to checkmate a bare king
+  parallel_search  runs the search on several threads
+  transposition  the table of earlier search results, shared by all threads
+  level       the difficulty levels
   book        plays and names known openings
   uci         the UCI program and the benchmark
 cpp/openings.txt  the opening book
 gui/
   main.py     starts the desktop game; menus and the main loop
-  game_screen.py  the board, side panel, clicks and dragging
-  game.py     one game: players, moves, undo and result
+  board_view.py   the board: drawing, clicks, dragging and arrows
+  game_screen.py, analysis_screen.py  the two screens built on it
+  dialogs.py  the menus, the settings, and loading positions and games
+  game.py     one game, or one line being analysed
+  files.py    asks which file to open or save a game to
   uci_engine.py   runs the C++ engine in the background
-  window.py, theme.py  scaling to the window, colors and images
+  settings.py threads, memory and analysis limits, and the presets
+  window.py, canvas.py, theme.py  the layout, sharp drawing at any size, colors and buttons
+  images/     the pieces, as SVG
 tools/
   build_gui.py  packages the desktop game as one program
   match.py    plays two engines against each other and reports Elo
@@ -57,15 +65,58 @@ The C++ engine needs CMake and a C++20 compiler such as GCC 11 or later.
 python -m gui.main
 ```
 
-Play a friend, play the engine (Easy, Medium or Hard, as either color), or watch
-the engine play itself. Click a piece and then a square, or drag it.
+Play a friend, play the engine at one of six levels, watch the engine play itself,
+or analyse. Click a piece and then a square, or drag it. Drag with the right mouse button
+to draw an arrow, or right-click a square to circle it; a left click clears them. The engine
+takes at least a second over each move, even when it knows its answer at once, so that games
+keep a steady pace.
 
-| Key | Action |
-|---|---|
-| Left arrow | Take back a move |
-| F | Flip the board |
-| R | Restart |
-| Esc | Back to the menu |
+| Key | In a game | On the analysis board |
+|---|---|---|
+| Left arrow | Take back a move | Previous move |
+| Right arrow, Home, End | | Next move, start, end |
+| Space | | Start or stop the engine |
+| R | Restart | |
+| F | Flip the board | Flip the board |
+
+Esc goes back in the menus. It never leaves a game or closes the program.
+
+| Level | Rating | Positions per move | Plays worse moves on purpose |
+|---|---|---|---|
+| Beginner | about 1000 | 600 | often |
+| Casual | about 1200 | 6,000 | sometimes |
+| Intermediate | about 1500 | 15,000 | now and then |
+| Advanced | about 1800 | 5,000 | no |
+| Expert | about 2100 | 50,000 | no |
+| Maximum | 2700 or more | all it can in a second | no |
+
+All levels but Maximum play equally well on any computer. The ratings come from games against
+Stockfish at set strengths. They are on the scale used for chess engines, not a human rating,
+and may be off by about 100 ([details](RESULTS.md#difficulty-levels)).
+
+**Analysis board.** Move the pieces freely while the engine shows its three best lines,
+the evaluation from White's side, the depth, and how many positions it searches. A green
+arrow shows its best move, and paler ones show other moves that are nearly as good. The
+opening is named too, whatever order its moves were played in.
+
+- **Start** from the current game, from any position in FEN, or with **Load PGN** from a PGN
+  file or a game copied from a chess website. If there are several games, it asks which one.
+  Comments and side lines are left out.
+- **Play from here** turns the position into a game: you against any level, or a level against
+  itself. The analysis is still there when you come back.
+- **Save** the moves as a PGN file, which other chess programs can open, or copy the position
+  as FEN. It asks where to save the file.
+
+**Settings.** How much of the computer the engine may use:
+
+| Preset | Threads | Memory | Continuous analysis pauses after |
+|---|---|---|---|
+| Eco | 1 | 16 MB | 1 minute |
+| Balanced (default) | half the cores | 64 MB | 5 minutes |
+| Performance | all cores but one | 64 MB | 30 minutes |
+
+Each value can also be set by hand, and analysis can stop at a fixed depth or time
+instead. It also pauses while the window is minimized.
 
 To package it as a single program that runs without Python:
 
@@ -88,8 +139,9 @@ go movetime 1000
 ```
 
 It prints an `info` line with the depth, score and best line after each depth,
-then `bestmove`. `go perft 5`, `fen` and `eval` are there for debugging, and
-`chess-engine bench 6` measures speed. Any UCI chess program can run it too.
+then `bestmove`. `opening` names the opening of the current game, `go perft 5`, `fen` and
+`eval` are there for debugging, and
+`chess-engine bench 6` measures speed (`bench 6 8` uses 8 threads). Any UCI chess program can run it too.
 
 ### How it searches
 
@@ -106,9 +158,22 @@ same time it uses:
   that are already decided and quiet moves that are unlikely to matter
 - **check extensions**: look one move deeper when in check
 
-[RESULTS.md](RESULTS.md) has what these gained. UCI options: `Hash` (table size in
-MB), `OwnBook`, and `Plain`, which turns off everything that can change a score so
-the tests can compare it exactly with the Python engine.
+It can also use **several threads**. They don't divide the moves between them,
+because the search skips so much only by comparing each move with the best one so
+far. Instead, all of them search the same position and share the transposition
+table, so whatever one has worked out, the others can skip. The table has no locks:
+each entry's key is stored mixed with its data, so an entry garbled by two threads
+writing at once no longer matches and is ignored.
+
+Once one side has only its king left, checkmate can be further away than the search
+can see. The engine then follows a plan: drive that king to the edge of the board (to a
+corner its bishop can attack, if it has bishop and knight) and bring its own king closer.
+
+[RESULTS.md](RESULTS.md) has what these gained. UCI options: `Threads` (1 by default),
+`Hash` (table size in MB, shared by all threads), `MultiPV` (how many of the best lines
+to show), `Level` (1 to 5, or 0 for full strength), `OwnBook`, and `Plain`, which turns
+off everything that can change a score so the tests can compare it exactly with the
+Python engine.
 
 ### Opening book
 

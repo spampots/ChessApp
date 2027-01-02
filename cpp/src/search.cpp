@@ -4,8 +4,10 @@
 #include <array>
 #include <cmath>
 #include <cstdlib>
+#include <limits>
 #include <utility>
 
+#include "endgame.h"
 #include "movegen.h"
 
 namespace {
@@ -136,7 +138,7 @@ double Searcher::elapsedSeconds() const {
 // Looks the position up in the table. Gives the best move from there if it has
 // one, and returns whether the stored score settles this search.
 bool Searcher::scoreFromEarlierSearch(int depth, int ply, int alpha, int beta, int& score, Move& tableMove) const {
-    const TableEntry* entry = table_.find(pos_->key());
+    const std::optional<TableEntry> entry = table_.find(pos_->key());
     if (!entry) return false;
     tableMove = entry->move;
     score = scoreFromTable(entry->score, ply);
@@ -150,13 +152,24 @@ void Searcher::storeResult(int depth, int ply, int best, Move bestMove, int alph
     table_.store(pos_->key(), scoreToTable(best, ply), bestMove, depth, bound);
 }
 
-int Searcher::evaluate() const { return pos_->sideToMove() == WHITE ? pos_->evaluate() : -pos_->evaluate(); }
+int Searcher::evaluate() const {
+    const Color us = pos_->sideToMove();
+    if (!plain_) {
+        for (Color winner : {us, ~us})
+            if (hasOnlyKing(*pos_, ~winner))
+                if (const auto score = scoreAgainstBareKing(*pos_, winner)) return winner == us ? *score : -*score;
+    }
+    return us == WHITE ? pos_->evaluate() : -pos_->evaluate();
+}
 
 void Searcher::countNode() {
     // Reading the clock costs time too, so only do it every 2048 nodes.
-    if ((++nodes_ & 2047) == 0 &&
+    const std::uint64_t count = nodes() + 1;
+    nodes_.store(count, std::memory_order_relaxed);
+    if ((count & 2047) == 0 &&
         (stop_->load(std::memory_order_relaxed) || (timeLimit_ > 0 && elapsedSeconds() > timeLimit_)))
         stopped_ = true;
+    if (count >= nodeLimit_) stopped_ = true;
 }
 
 void Searcher::updatePv(int ply, Move m) {
@@ -171,10 +184,10 @@ Move Searcher::findBestMove(Position& pos, const SearchLimits& limits, const std
     pos_ = &pos;
     stop_ = &stop;
     stopped_ = false;
-    nodes_ = 0;
     start_ = std::chrono::steady_clock::now();
     timeLimit_ = limits.timeMs / 1000.0;
-    const double softLimit = limits.softTimeMs > 0 ? limits.softTimeMs / 1000.0 : timeLimit_;
+    nodeLimit_ = std::numeric_limits<std::uint64_t>::max();
+    lines_.clear();
 
     const MoveList legal = legalMoves(pos);
     std::vector<Move> moves(legal.begin(), legal.end());
@@ -182,18 +195,36 @@ Move Searcher::findBestMove(Position& pos, const SearchLimits& limits, const std
     std::stable_sort(moves.begin(), moves.end(),
                      [&](Move a, Move b) { return scoreCapture(pos, a) > scoreCapture(pos, b); });
     history_.newSearch();
-    table_.newSearch();
 
-    int score = 0;
+    std::vector<SearchInfo> lines(std::clamp<std::size_t>(limits.lines, 1, moves.size()));
     const int maxDepth = std::clamp(limits.depth, 1, MAX_DEPTH);
-    for (int depth = 1; depth <= maxDepth; ++depth) {
-        score = searchAroundGuess(moves, depth, score);
+    for (int depth = limits.firstDepth; depth <= maxDepth; ++depth) {
+        // The first depth is always finished, so that there are lines to choose from.
+        if (depth > limits.firstDepth && limits.nodes > 0) nodeLimit_ = limits.nodes;
+        // The second-best move is the best one once the first is left out, and so on.
+        for (std::size_t i = 0; i < lines.size() && !stopped_; ++i) {
+            const int score = searchAroundGuess(moves, i, depth, lines[i].score);
+            lines[i].score = score;
+            lines[i].pv = {pv_[0], pv_[0] + pvLength_[0]};
+        }
         if (stopped_) break;
 
+        // A later line can come out better than an earlier one.
+        std::stable_sort(lines.begin(), lines.end(),
+                         [](const SearchInfo& a, const SearchInfo& b) { return a.score > b.score; });
         const double seconds = elapsedSeconds();
-        if (onInfo) onInfo({depth, score, nodes_, seconds, {pv_[0], pv_[0] + pvLength_[0]}});
-        if (std::abs(score) >= MATE_THRESHOLD) break;  // a forced mate; going deeper won't change the move
-        if (timeLimit_ > 0 && (seconds > softLimit || moves.size() == 1)) break;
+        for (std::size_t i = 0; i < lines.size(); ++i) {
+            lines[i] = {depth, static_cast<int>(i) + 1, lines[i].score, nodes(), seconds, lines[i].pv};
+            moves[i] = lines[i].pv[0];
+            if (onInfo) onInfo(lines[i]);
+        }
+        lines_ = lines;
+
+        // Forced mates. After searching as deep as they are long, there is no shorter one to find.
+        if (std::all_of(lines.begin(), lines.end(), [&](auto& l) { return CHECKMATE - std::abs(l.score) <= depth; }))
+            break;
+        // On a clock, don't start what can't be finished, or think about the only move.
+        if (limits.softTimeMs > 0 && (seconds * 1000 > limits.softTimeMs || moves.size() == 1)) break;
     }
     return moves[0];
 }
@@ -201,7 +232,7 @@ Move Searcher::findBestMove(Position& pos, const SearchLimits& limits, const std
 // Aspiration windows. The score rarely changes much from one depth to the next,
 // so look only near the last one, which prunes more. If the real score is
 // outside the window, widen that side and search again.
-int Searcher::searchAroundGuess(std::vector<Move>& moves, int depth, int guess) {
+int Searcher::searchAroundGuess(std::vector<Move>& moves, std::size_t first, int depth, int guess) {
     int margin = 30;
     int alpha = -INFINITE_SCORE, beta = INFINITE_SCORE;
     if (depth >= 5) {  // shallow searches are quick, and their scores jump around
@@ -209,7 +240,7 @@ int Searcher::searchAroundGuess(std::vector<Move>& moves, int depth, int guess) 
         beta = guess + margin;
     }
     while (true) {
-        const int score = searchRoot(moves, depth, alpha, beta);
+        const int score = searchRoot(moves, first, depth, alpha, beta);
         if (stopped_ || (score > alpha && score < beta)) return score;
         margin *= 3;
         if (margin > 1000) margin = 2 * INFINITE_SCORE;  // give up on guessing
@@ -218,16 +249,17 @@ int Searcher::searchAroundGuess(std::vector<Move>& moves, int depth, int guess) 
     }
 }
 
-// Moves the best move to the front, so that it is searched first next time. This
-// holds even if time runs out halfway: the old best move is searched first, so
-// anything that has beaten it by then really is better.
-int Searcher::searchRoot(std::vector<Move>& moves, int depth, int alpha, int beta) {
+// Searches the moves from `first` on, and puts the best one at `first`, so that
+// it is searched first next time. This holds even if time runs out halfway: the
+// old best move is searched first, so anything that has beaten it by then really
+// is better.
+int Searcher::searchRoot(std::vector<Move>& moves, std::size_t first, int depth, int alpha, int beta) {
     int best = -INFINITE_SCORE;
-    std::size_t bestIndex = 0;
+    std::size_t bestIndex = first;
     pvLength_[0] = 0;
-    for (std::size_t i = 0; i < moves.size(); ++i) {
+    for (std::size_t i = first; i < moves.size(); ++i) {
         pos_->makeMove(moves[i]);
-        const int score = searchMove(depth - 1, 0, 0, alpha, beta, i == 0);
+        const int score = searchMove(depth - 1, 0, 0, alpha, beta, i == first);
         pos_->undoMove(moves[i]);
         if (stopped_) break;
         best = std::max(best, score);
@@ -238,7 +270,7 @@ int Searcher::searchRoot(std::vector<Move>& moves, int depth, int alpha, int bet
             if (alpha >= beta) break;
         }
     }
-    std::rotate(moves.begin(), moves.begin() + bestIndex, moves.begin() + bestIndex + 1);
+    std::rotate(moves.begin() + first, moves.begin() + bestIndex, moves.begin() + bestIndex + 1);
     return best;
 }
 

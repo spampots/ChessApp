@@ -264,3 +264,156 @@ The first change gives nearly all of the time saved. Using the table in quiescen
 
 That is 100 above the previous version, with a margin of about ±95 on the difference. Part of the gain
 comes from thinking longer: the engine now uses 0.90 s per move on average, where it used 0.64 s before.
+
+## Several threads and a larger table
+
+Every thread searches the same position, and all of them share one transposition table without locks
+("lazy SMP"). With one thread the engine searches exactly the same positions as before.
+
+These numbers come from a test version made to decide whether this was worth building in. The engine's own
+version is as fast; what differs is under "In the engine" below.
+
+**Setup.** Ryzen 7 6800HS (8 cores, 16 threads, 16 MB L3 cache), plugged in and otherwise idle.
+
+**Threads.** The six bench positions, 1 s each, 64 MB table, median of 3 runs:
+
+| Threads | Positions/s | Compared with 1 thread | Average depth |
+|---|---|---|---|
+| 1 | 2.84 million | 1.00× | 15.5 |
+| 2 | 5.64 million | 1.98× | 16.3 |
+| 4 | 11.37 million | 4.00× | 16.9 |
+| 6 | 17.35 million | 6.10× | 17.3 |
+| 7 | 20.05 million | 7.05× | 17.4 |
+| **8** | **22.63 million** | **7.96×** | **17.6** |
+| 12 | 28.15 million | 9.90× | 17.2 |
+| 16 | 32.95 million | 11.59× | 17.2 |
+
+Speed grows almost perfectly up to 8 threads, one per core. Beyond that, threads share cores: more
+positions are searched, but the search gets no deeper.
+
+**Table size, during a game.** 30 moves of one game, 1 s each, keeping the table between moves. One run:
+
+| Table | 1 thread: positions/move | Depth | 8 threads: positions/move | Depth |
+|---|---|---|---|---|
+| 16 MB | 3.18 million | 15.3 | 20.8 million | 17.0 |
+| **64 MB (default)** | 2.84 million | 15.1 | 22.2 million | 17.6 |
+| 128 MB | 2.74 million | 15.3 | 21.8 million | 17.5 |
+| 256 MB | 2.70 million | 15.4 | 21.5 million | 17.6 |
+| 512 MB | 2.57 million | 15.4 | 20.9 million | 17.9 |
+| 1024 MB | 2.50 million | 15.2 | 20.3 million | 17.9 |
+
+**Table size, time to reach depth 17.** The six bench positions, starting from an empty table. Mean of 2
+runs with 1 thread and of 4 runs with 8 threads (range in brackets):
+
+| Table | 1 thread | 8 threads |
+|---|---|---|
+| 16 MB | 18.7 s | 6.7 s (6.4 to 7.1) |
+| **64 MB (default)** | **15.8 s** | 6.8 s (6.5 to 7.1) |
+| 128 MB | 16.2 s | 7.0 s (6.7 to 7.5) |
+| 256 MB | 17.4 s | 6.3 s (6.2 to 6.5) |
+| 512 MB | 19.0 s | 7.0 s (6.7 to 7.7) |
+| 1024 MB | 19.1 s | 6.4 s (6.0 to 7.1) |
+
+- **A larger table does not raise positions per second.** From 64 MB to 1 GB they fall by 12% with one
+  thread and 8% with eight, probably because less of the table fits in the CPU's cache.
+- **With 1 thread, 64 MB is the best size tried.**
+- **With 8 threads, a larger table may help a little:** about 7% less time at 256 MB, or 0.3 more depth at
+  512 MB and up. The sizes do not improve in order, so this could be chance.
+- **8 threads reach depth 17 about 2.3 times sooner than 1**, much less than the 8× in positions per
+  second, because threads often search the same position before either has stored it.
+
+**Strength.** 7 threads against the engine with 1 thread, 0.1 s per move, 64 MB each, one game at a time:
+142 wins, 9 losses and 49 draws, or **+279 Elo (+234 to +332)**. Matches of an engine against itself usually
+exaggerate gains, so this should not be added to the rating against Stockfish.
+
+**In the engine.**
+
+- **The threads stay alive between moves.** The test version started new ones for every move. Answering
+  `go depth 1` with 8 threads now takes 0.16 ms instead of 0.52 ms.
+- **Time limits hold.** In 900 searches of 0.1 s, none took more than 3 ms too long.
+- **A shorter match agrees.** 7 threads against 1, as above: 36 wins, 4 losses and 20 draws, or +207 Elo
+  (+138 to +294). Other programs were running during part of it.
+- **The gain depends on the computer being free.** With a web browser open, 8 threads searched 6.3 times as
+  many positions per second as 1, not 8 times.
+
+## Difficulty levels
+
+Every level but Maximum searches a fixed number of positions per move, instead of for a fixed time, so it
+plays equally well on any computer. The three weakest also find their ten best moves and choose one at
+random, the better ones more often. "Carelessness" is how much worse a move has to be, in hundredths of a
+pawn, to be chosen about a third as often as the best one. Because these levels share their positions
+between ten moves, Intermediate needs more of them than Advanced.
+
+Each level played Stockfish 19 at a set strength near its own, on the clock that its setting is calibrated
+for (60 s + 0.6 s), with both colors in every opening:
+
+| Level | Positions per move | Carelessness | Stockfish level | Games | W / L / D | Rating |
+|---|---|---|---|---|---|---|
+| Beginner | 600 | 60 | 1320 | 60 | 9 / 51 / 0 | 1019 ± 123 |
+| Casual | 6,000 | 30 | 1320 | 40 | 14 / 26 / 0 | 1212 ± 113 |
+| Intermediate | 15,000 | 10 | 1500 | 80 | 35 / 44 / 1 | 1461 ± 77 |
+| Advanced | 5,000 | 0 | 1700 | 40 | 23 / 14 / 3 | 1780 ± 111 |
+| Expert | 50,000 | 0 | 2100 | 40 | 21 / 19 / 0 | 2117 ± 108 |
+| Maximum | all it can in 1 s | 0 | 2700 | 100 | 42 / 41 / 17 | 2703 ± 68 |
+
+- **These are not human ratings.** They are on the computer-engine scale that Stockfish's setting is tied to.
+- **Beginner's is the least certain,** because 1320 is the weakest that Stockfish can be set to.
+- **Intermediate was adjusted once.** With a carelessness of 30 it was rated 1311 ± 111 (14 / 24 / 2 against
+  1400), too close to Casual.
+- **Maximum's rating is from the section above,** with one thread. It depends on the computer, and with more
+  threads it is stronger.
+
+## Finishing won games
+
+In a game between two copies of the engine, the winner had a king and rook against a bare king, nine moves
+from checkmate, and needed 37. The search sees about 16 half-moves ahead, and such a mate can be 31 away. Until
+it is in sight, the usual evaluation thinks that one position is about as good as the next, so the engine
+moved back and forth.
+
+Against a bare king, the engine now follows a plan (`cpp/src/endgame.cpp`): drive that king to the edge of
+the board, and bring its own king closer. From the same position it now needs nine moves, the fewest possible.
+
+**A rook or a queen.** 60 random positions each, at least 10 moves from mate with a rook and 6 with a queen.
+The bare king always plays the reply that holds out longest, which was calculated exactly. Games won within
+50 moves, and their average length:
+
+| Engine | Rook, before | Rook, after | Queen, before | Queen, after |
+|---|---|---|---|---|
+| 300,000 positions per move | 60 won, 15.6 moves | 60 won, 13.3 moves | 60 won, 8.6 moves | 60 won, 7.6 moves |
+| Expert | 57 won, 20.4 moves | 60 won, 13.7 moves | 60 won, 12.8 moves | 60 won, 8.0 moves |
+| Advanced | 13 won, 27.1 moves | 60 won, 13.8 moves | 35 won, 22.4 moves | 60 won, 8.8 moves |
+| Intermediate | 0 won | 60 won, 13.4 moves | 22 won, 37.0 moves | 60 won, 8.3 moves |
+| Casual | 0 won | 60 won, 13.8 moves | 16 won, 29.2 moves | 60 won, 8.5 moves |
+| Beginner | 0 won | 59 won, 22.7 moves | 3 won, 22.3 moves | 60 won, 11.3 moves |
+| Fewest possible | | 12.3 moves | | 6.8 moves |
+
+**Two pieces.** 32 positions each, at 300,000 positions per move, with Stockfish defending:
+
+| | Before | After |
+|---|---|---|
+| Rook and bishop | 32 won, 8.4 moves | 32 won, 7.2 moves |
+| Rook and knight | 32 won, 10.6 moves | 32 won, 8.4 moves |
+| Two bishops | 32 won, 16.3 moves | 32 won, 12.0 moves |
+| Bishop and knight | 4 won | 32 won, 24.0 moves |
+
+**The rest of the game is unchanged.** At 50,000 positions per move, the new version won 265, lost 260 and
+drew 275 games against the old one: +2 Elo (-17 to +22).
+
+**Announced mates are real.** In 60 games, the engine announced a mate in 367 positions, and Stockfish
+confirmed every one. In 26 of them it had to search deeper to see it.
+
+## The desktop game's window
+
+The engine runs as a separate program, so that a long search can't freeze the window. Each preset was
+measured for about 20 s on the analysis board, in a window of 1823 × 1224 pixels, going back and forth in a
+game of 200 moves (100 each). Seven rating games kept the processor busy at the same time:
+
+| Preset | Threads | Usual frame | Longest frame | Stop, longest | Engine memory | Window memory |
+|---|---|---|---|---|---|---|
+| Eco | 1 | 9.8 ms | 29.6 ms | 1.9 ms | 22 MB (16 MB table) | 102 MB |
+| Balanced | 4 | 10.7 ms | 29.4 ms | 2.5 ms | 72 MB (64 MB table) | 111 MB |
+| Performance | 7 | 13.4 ms | 44.0 ms | 4.3 ms | 73 MB (64 MB table) | 116 MB |
+
+The targets were 50 ms for a frame, 100 ms for Stop, and for the engine at most 50 MB on top of its table.
+"Stop" is the time until the engine is ready for the next command, over 20 searches. All of this was
+measured without showing the window on the screen.

@@ -23,9 +23,9 @@ public:
     // Openings with more lines are more likely to be picked.
     Move pick(const Position& pos);
 
-    // The opening this position belongs to, or "" if it's unknown or could
+    // The opening the position with this key belongs to, or "" if it's unknown or could
     // still become several different ones.
-    std::string openingName(const Position& pos) const;
+    std::string openingName(std::uint64_t key) const;
 
 private:
     struct Entry {

@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="fill" gradientUnits="userSpaceOnUse" x1="28" y1="16" x2="72" y2="88">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#d3d8e2"/>
+    </linearGradient>
+  </defs>
+  <g transform="scale(5.12)">
+  <g fill="#343a46" stroke="#343a46" stroke-width="5.4" stroke-linejoin="round">
+    <path d="M33 62 H67 L69 79 H31 Z"/>
+    <path d="M46.8 26 V21.5 H42 Q41 21.5 41 20.5 V16 Q41 15 42 15 H46.8 V10.5 Q46.8 9 48.3 9 H51.7 Q53.2 9 53.2 10.5 V15 H58 Q59 15 59 16 V20.5 Q59 21.5 58 21.5 H53.2 V44 H46.8 Z"/>
+    <path d="M50 37 C54 28 64 27 71 31 C79 36 79.5 45 75.5 52 L68 64 H32 L24.5 52 C20.5 45 21 36 29 31 C36 27 46 28 50 37 Z"/>
+    <rect x="29" y="60" width="42" height="7" rx="3.4"/>
+    <rect x="24" y="78" width="52" height="10" rx="4"/>
+  </g>
+  <g fill="url(#fill)">
+    <path d="M33 62 H67 L69 79 H31 Z"/>
+    <path d="M46.8 26 V21.5 H42 Q41 21.5 41 20.5 V16 Q41 15 42 15 H46.8 V10.5 Q46.8 9 48.3 9 H51.7 Q53.2 9 53.2 10.5 V15 H58 Q59 15 59 16 V20.5 Q59 21.5 58 21.5 H53.2 V44 H46.8 Z"/>
+    <path d="M50 37 C54 28 64 27 71 31 C79 36 79.5 45 75.5 52 L68 64 H32 L24.5 52 C20.5 45 21 36 29 31 C36 27 46 28 50 37 Z"/>
+    <rect x="29" y="60" width="42" height="7" rx="3.4"/>
+    <rect x="24" y="78" width="52" height="10" rx="4"/>
+  </g>
+  <g fill="none" stroke="#343a46" stroke-opacity="0.55" stroke-width="2.2" stroke-linecap="round">
+    <path d="M31 67 H69"/>
+    <path d="M26 78 H74"/>
+  </g>
+  </g>
+</svg>

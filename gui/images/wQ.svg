@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="fill" gradientUnits="userSpaceOnUse" x1="28" y1="16" x2="72" y2="88">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#d3d8e2"/>
+    </linearGradient>
+  </defs>
+  <g transform="scale(5.12)">
+  <g fill="#343a46" stroke="#343a46" stroke-width="5.4" stroke-linejoin="round">
+    <path d="M33 62 H67 L69 79 H31 Z"/>
+    <path d="M18.5 34 L32 64 H68 L81.5 34 L67 47 L65.5 24 L55 44 L50 20 L45 44 L34.5 24 L33 47 Z"/>
+    <circle cx="18" cy="32" r="5"/>
+    <circle cx="34" cy="22" r="5"/>
+    <circle cx="50" cy="17.5" r="5"/>
+    <circle cx="66" cy="22" r="5"/>
+    <circle cx="82" cy="32" r="5"/>
+    <rect x="29" y="60" width="42" height="7" rx="3.4"/>
+    <rect x="24" y="78" width="52" height="10" rx="4"/>
+  </g>
+  <g fill="url(#fill)">
+    <path d="M33 62 H67 L69 79 H31 Z"/>
+    <path d="M18.5 34 L32 64 H68 L81.5 34 L67 47 L65.5 24 L55 44 L50 20 L45 44 L34.5 24 L33 47 Z"/>
+    <circle cx="18" cy="32" r="5"/>
+    <circle cx="34" cy="22" r="5"/>
+    <circle cx="50" cy="17.5" r="5"/>
+    <circle cx="66" cy="22" r="5"/>
+    <circle cx="82" cy="32" r="5"/>
+    <rect x="29" y="60" width="42" height="7" rx="3.4"/>
+    <rect x="24" y="78" width="52" height="10" rx="4"/>
+  </g>
+  <g fill="none" stroke="#343a46" stroke-opacity="0.55" stroke-width="2.2" stroke-linecap="round">
+    <path d="M31 67 H69"/>
+    <path d="M26 78 H74"/>
+  </g>
+  </g>
+</svg>

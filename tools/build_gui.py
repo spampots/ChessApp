@@ -14,6 +14,9 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 ENGINE = ROOT / "cpp" / "build" / ("chess-engine.exe" if os.name == "nt" else "chess-engine")
+# Large modules that would be packaged although the game doesn't use them. On
+# Windows it asks for files without the help of Tk.
+UNUSED = ["numpy"] + (["tkinter"] if os.name == "nt" else [])
 
 
 def main():
@@ -25,6 +28,7 @@ def main():
         sys.executable, "-m", "PyInstaller", str(ROOT / "gui" / "main.py"),
         "--name", "Chess", "--onefile", "--windowed", "--noconfirm",
         "--paths", str(ROOT),
+        *(f"--exclude-module={module}" for module in UNUSED),
         "--add-data", f"{ROOT / 'gui' / 'images'}{os.pathsep}gui/images",
         "--add-binary", f"{ENGINE}{os.pathsep}cpp/build",
         "--distpath", str(ROOT / "dist"),

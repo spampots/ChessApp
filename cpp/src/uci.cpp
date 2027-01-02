@@ -10,9 +10,12 @@
 #include <sstream>
 #include <stdexcept>
 
+#include "endgame.h"
 #include "movegen.h"
 
 namespace {
+
+constexpr int MAX_LINES = 10;
 
 // Both threads print, so whole lines are written under a lock, and flushed
 // because the reader is usually another program waiting on a pipe.
@@ -29,9 +32,11 @@ std::string formatScore(int score) {
     return "cp " + std::to_string(score);
 }
 
-void printInfo(const SearchInfo& info) {
+void printInfo(const SearchInfo& info, int lineCount) {
     std::ostringstream out;
-    out << "info depth " << info.depth << " score " << formatScore(info.score) << " nodes " << info.nodes
+    out << "info depth " << info.depth;
+    if (lineCount > 1) out << " multipv " << info.line;
+    out << " score " << formatScore(info.score) << " nodes " << info.nodes
         << " nps " << static_cast<std::uint64_t>(info.nodes / std::max(info.seconds, 1e-6)) << " time "
         << static_cast<std::int64_t>(info.seconds * 1000) << " pv";
     for (Move m : info.pv) out << ' ' << m.uci();
@@ -76,6 +81,9 @@ void Uci::run() {
             // The book is off by default, so that matches and tests are repeatable.
             printLine("id name ChessApp C++\nid author spampots\n"
                       "option name Hash type spin default " + std::to_string(DEFAULT_HASH_MB) + " min 1 max 1024\n"
+                      "option name Threads type spin default 1 min 1 max " + std::to_string(MAX_THREADS) + "\n"
+                      "option name MultiPV type spin default 1 min 1 max " + std::to_string(MAX_LINES) + "\n"
+                      "option name Level type spin default 0 min 0 max " + std::to_string(LEVEL_COUNT) + "\n"
                       "option name OwnBook type check default false\n"
                       "option name Plain type check default false\nuciok");
         } else if (command == "isready") {
@@ -97,7 +105,10 @@ void Uci::run() {
             stopSearch();
         } else if (command == "quit") {
             return;
-        } else if (command == "fen") {  // this, "key" and "eval" are extras, not part of UCI
+        } else if (command == "opening") {  // this and the ones below are extras, not part of UCI
+            stopSearch();
+            printOpening();
+        } else if (command == "fen") {
             stopSearch();
             printLine(pos_.fen());
         } else if (command == "key") {
@@ -111,7 +122,7 @@ void Uci::run() {
     }
 }
 
-// setoption name Hash|OwnBook|Plain value <value>
+// setoption name Hash|Threads|MultiPV|Level|OwnBook|Plain value <value>
 void Uci::handleOption(std::istringstream& args) {
     std::string token, name, value;
     args >> token >> name >> token >> value;
@@ -119,17 +130,37 @@ void Uci::handleOption(std::istringstream& args) {
     std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return std::tolower(c); });
     if (name == "hash") {
         searcher_.setHashSize(std::clamp(std::atoi(value.c_str()), 1, 1024));
+    } else if (name == "threads") {
+        searcher_.setThreads(std::clamp(std::atoi(value.c_str()), 1, MAX_THREADS));
+    } else if (name == "multipv") {
+        lines_ = std::clamp(std::atoi(value.c_str()), 1, MAX_LINES);
+    } else if (name == "level") {  // see level.h
+        level_ = std::clamp(std::atoi(value.c_str()), 0, LEVEL_COUNT);
     } else if (name == "plain") {  // for tests: see search.h
         searcher_.setPlain(value == "true");
-    } else if (name == "ownbook" && value != "true") {
-        book_.reset();
-    } else if (name == "ownbook" && !book_) {
-        try {
-            book_.emplace(OPENINGS_TEXT);
-        } catch (const std::invalid_argument& error) {
-            printLine(std::string("info string invalid opening book: ") + error.what());
-        }
+    } else if (name == "ownbook") {
+        ownBook_ = value == "true" && loadBook();
     }
+}
+
+// Returns whether there is a book to use.
+bool Uci::loadBook() {
+    if (book_) return true;
+    try {
+        book_.emplace(OPENINGS_TEXT);
+    } catch (const std::invalid_argument& error) {
+        printLine(std::string("info string invalid opening book: ") + error.what());
+    }
+    return book_.has_value();
+}
+
+// Names the opening of the game so far, by the last position that has a name.
+// The name is empty if there is none.
+void Uci::printOpening() {
+    std::string name;
+    if (loadBook())
+        for (auto key = keys_.rbegin(); key != keys_.rend() && name.empty(); ++key) name = book_->openingName(*key);
+    printLine("info string opening " + name);
 }
 
 // position startpos|fen <fen> [moves <move> ...]
@@ -152,6 +183,7 @@ void Uci::handlePosition(std::istringstream& args) {
         return;
     }
 
+    keys_ = {pos_.key()};
     while (args >> token) {
         const MoveList legal = legalMoves(pos_);
         const Move* move = std::find_if(legal.begin(), legal.end(), [&](Move m) { return m.uci() == token; });
@@ -160,10 +192,11 @@ void Uci::handlePosition(std::istringstream& args) {
             return;
         }
         pos_.makeMove(*move);
+        keys_.push_back(pos_.key());
     }
 }
 
-// go [depth N] [movetime MS] [wtime MS btime MS winc MS binc MS movestogo N] [infinite] [perft N]
+// go [depth N] [nodes N] [movetime MS] [wtime MS btime MS winc MS binc MS movestogo N] [infinite] [perft N]
 void Uci::handleGo(std::istringstream& args) {
     SearchLimits limits;
     std::int64_t remaining[2] = {0, 0}, increment[2] = {0, 0}, movesToGo = 0;
@@ -175,6 +208,8 @@ void Uci::handleGo(std::istringstream& args) {
             infinite = true;
         } else if (token == "depth") {
             args >> limits.depth;
+        } else if (token == "nodes") {
+            args >> limits.nodes;
         } else if (token == "movetime") {
             args >> limits.timeMs;
             limits.timeMs = std::max<std::int64_t>(1, limits.timeMs);
@@ -198,8 +233,18 @@ void Uci::handleGo(std::istringstream& args) {
         limits.softTimeMs = std::max<std::int64_t>(1, limits.timeMs / 2);  // save time that would likely be wasted
     }
     // "infinite" asks for analysis, so it always searches.
-    if (!infinite && book_ && playFromBook()) return;
-    startSearch(limits, infinite);
+    if (!infinite && ownBook_ && playFromBook()) return;
+    limits.lines = lines_;
+    int carelessness = 0;
+    if (level_ > 0 && !infinite) {
+        const Level& level = LEVELS[level_ - 1];
+        limits.nodes = level.nodes;
+        // Against a bare king most moves score about the same. Choosing among
+        // them at random would never get to checkmate.
+        if (!hasOnlyKing(pos_, ~pos_.sideToMove())) carelessness = level.carelessness;
+        if (carelessness > 0) limits.lines = LEVEL_CHOICES;
+    }
+    startSearch(limits, infinite, carelessness);
 }
 
 // Answers with a book move if there is one. Returns whether it did.
@@ -209,18 +254,21 @@ bool Uci::playFromBook() {
     // Name the opening this move leads to, or failing that, the one so far.
     Position next = pos_;
     next.makeMove(move);
-    std::string name = book_->openingName(next);
-    if (name.empty()) name = book_->openingName(pos_);
+    std::string name = book_->openingName(next.key());
+    if (name.empty()) name = book_->openingName(pos_.key());
     if (!name.empty()) printLine("info string opening " + name);
     printLine("bestmove " + move.uci());
     return true;
 }
 
-void Uci::startSearch(const SearchLimits& limits, bool infinite) {
+void Uci::startSearch(const SearchLimits& limits, bool infinite, int carelessness) {
     stop_ = false;
     // The thread works on its own copy of the position.
-    thread_ = std::thread([this, limits, infinite, pos = pos_]() mutable {
-        const Move best = searcher_.findBestMove(pos, limits, stop_, printInfo);
+    thread_ = std::thread([this, limits, infinite, carelessness, pos = pos_]() mutable {
+        Move best = searcher_.findBestMove(pos, limits, stop_,
+                                           [&](const SearchInfo& info) { printInfo(info, limits.lines); });
+        if (carelessness > 0 && !searcher_.lines().empty())
+            best = chooseCarelessly(searcher_.lines(), carelessness, random_);
         // "go infinite" must not answer before "stop", even if the search ends.
         if (infinite) stop_.wait(false);
         printLine("bestmove " + (best ? best.uci() : std::string("(none)")));
@@ -233,7 +281,7 @@ void Uci::stopSearch() {
     if (thread_.joinable()) thread_.join();
 }
 
-void runBench(int depth) {
+void runBench(int depth, int threads) {
     const std::pair<const char*, const char*> positions[] = {
         {"start", Position::START_FEN},
         {"kiwipete", "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1"},
@@ -249,7 +297,8 @@ void runBench(int depth) {
     std::printf("%-10s%7s%14s%10s%14s\n", "position", "best", "nodes", "time", "nodes/s");
     for (auto [name, fen] : positions) {
         Position pos{std::string(fen)};
-        Searcher searcher;  // a fresh one each time, so the results don't affect each other
+        ParallelSearch searcher;  // a fresh one each time, so the results don't affect each other
+        searcher.setThreads(threads);
         const auto start = std::chrono::steady_clock::now();
         const Move best = searcher.findBestMove(pos, {.depth = depth}, stop);
         const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();

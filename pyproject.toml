@@ -22,7 +22,7 @@ chess-perft = "engine.perft:main"
 packages = ["engine", "gui"]
 
 [tool.setuptools.package-data]
-gui = ["images/*.png"]
+gui = ["images/*.svg"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

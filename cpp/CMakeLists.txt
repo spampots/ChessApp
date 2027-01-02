@@ -21,8 +21,11 @@ add_executable(chess-engine
   ${CMAKE_CURRENT_BINARY_DIR}/openings.cpp
   src/bitboard.cpp
   src/book.cpp
+  src/endgame.cpp
+  src/level.cpp
   src/main.cpp
   src/movegen.cpp
+  src/parallel_search.cpp
   src/position.cpp
   src/search.cpp
   src/uci.cpp

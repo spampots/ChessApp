@@ -26,3 +26,25 @@ jobs:
         env:
           PERFT_MAX_DEPTH: "4"
           CPP_PERFT_MAX_NODES: "200000000"
+
+  # Finds threads that touch the same memory without coordinating, even when it
+  # happens to give the right answer.
+  data-races:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[dev]"
+      - name: Build with ThreadSanitizer
+        run: |
+          cmake -S cpp -B cpp/build -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_CXX_FLAGS=-fsanitize=thread
+          cmake --build cpp/build --parallel
+      # ThreadSanitizer can't start with the more random memory layout of newer kernels.
+      - run: sudo sysctl vm.mmap_rnd_bits=28
+      - name: Search on several threads
+        run: pytest -v tests/test_cpp_engine.py -k "threads or stops_on_request"
+        env:
+          TSAN_OPTIONS: halt_on_error=1

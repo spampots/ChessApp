@@ -57,7 +57,7 @@ Move Book::pick(const Position& pos) {
     return moves[std::uniform_int_distribution<std::size_t>(0, moves.size() - 1)(random_)];
 }
 
-std::string Book::openingName(const Position& pos) const {
-    const auto found = entries_.find(pos.key());
+std::string Book::openingName(std::uint64_t key) const {
+    const auto found = entries_.find(key);
     return found == entries_.end() ? "" : found->second.name;
 }
