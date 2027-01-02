@@ -430,6 +430,7 @@ def test_threads_can_be_changed_between_searches(uci):
 
 def test_threads_stop_on_request(uci):
     uci.send("setoption name Threads value 4", "position startpos")
+    uci.ask("isready", "readyok")  # starting the engine can take longer than stopping it
     for _ in range(20):
         uci.send("go infinite")
         start = time.perf_counter()
