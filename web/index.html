@@ -1,0 +1,284 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ChessApp</title>
+  <meta name="description" content="A chess engine written from scratch in C++20 that runs in your browser. Play against it, analyse games, and see how it works.">
+  <meta name="theme-color" content="#16181d">
+  <link rel="icon" href="pieces/wN.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="css/site.css">
+  <script type="module" src="js/main.js"></script>
+</head>
+<body>
+  <svg hidden>
+    <symbol id="first" viewBox="0 0 24 24"><path d="M6 5h2.5v14H6zM19 5v14L9.5 12z"/></symbol>
+    <symbol id="previous" viewBox="0 0 24 24"><path d="M16.5 5v14L7 12z"/></symbol>
+    <symbol id="next" viewBox="0 0 24 24"><path d="M7.5 5v14L17 12z"/></symbol>
+    <symbol id="last" viewBox="0 0 24 24"><path d="M15.5 5H18v14h-2.5zM5 5v14l9.5-7z"/></symbol>
+    <symbol id="sliders" viewBox="0 0 24 24"><path d="M3 6h9.2a3 3 0 0 1 5.6 0H21v2h-3.2a3 3 0 0 1-5.6 0H3zm0 10h3.2a3 3 0 0 1 5.6 0H21v2h-9.2a3 3 0 0 1-5.6 0H3z"/></symbol>
+    <symbol id="github" viewBox="0 0 16 16"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8"/></symbol>
+  </svg>
+
+  <header>
+    <a class="brand" href="#play" aria-label="ChessApp"><img src="pieces/wN.svg" alt=""><span>ChessApp</span></a>
+    <nav>
+      <a href="#play">Play</a>
+      <a href="#analysis">Analysis</a>
+      <a href="#lab">Engine lab</a>
+    </nav>
+    <button type="button" class="button quiet" id="open-settings" aria-label="Settings"><svg><use href="#sliders"/></svg><span>Settings</span></button>
+    <a class="button quiet" href="https://github.com/spampots/ChessApp" aria-label="Source code"><svg><use href="#github"/></svg><span>Source code</span></a>
+  </header>
+
+  <p id="loading">Starting the chess engine. If nothing happens, this browser may be too old for it.</p>
+  <noscript><p class="error">This page is a chess engine that runs in your browser, so it needs JavaScript.</p></noscript>
+
+  <main>
+    <!-- Playing against the engine: js/play.js -->
+    <section id="play" class="board-page" hidden>
+      <div class="board" data-board></div>
+
+      <form class="panel setup" data-setup>
+        <div class="pitch">
+          <h1 data-title>Play the engine</h1>
+          <p>A chess engine written from scratch in C++20. It runs inside this page, on <span data-threads-used></span>.
+            No server is involved.</p>
+        </div>
+        <fieldset>
+          <legend>Level, and its rating among chess engines</legend>
+          <div class="choices" data-levels></div>
+        </fieldset>
+        <fieldset>
+          <legend>You play</legend>
+          <div class="choices">
+            <label class="choice"><input type="radio" name="humans" value="w" checked><span><strong>White</strong></span></label>
+            <label class="choice"><input type="radio" name="humans" value="b"><span><strong>Black</strong></span></label>
+            <label class="choice"><input type="radio" name="humans" value=""><span><strong>Just watch</strong></span></label>
+          </div>
+        </fieldset>
+        <div class="stack">
+          <button class="button main large">Start game</button>
+          <button type="button" class="button" data-back>Back to the game</button>
+          <button type="button" class="button" data-beginning>Play from the starting position instead</button>
+        </div>
+        <p class="teaser">Outside the browser it searches 22 million positions per second on 8 cores, and is rated 2700.
+          <a href="#lab">See how it works</a></p>
+      </form>
+
+      <div class="panel game" data-game hidden>
+        <div class="card player" data-top></div>
+        <div class="state">
+          <p class="status" data-status role="status"></p>
+          <p class="work" data-work></p>
+          <button type="button" class="button main" data-retry hidden>Try again</button>
+        </div>
+        <div class="card moves" data-moves></div>
+        <div class="buttons five">
+          <button type="button" class="button" data-undo>Take back</button>
+          <button type="button" class="button" data-pause>Pause</button>
+          <button type="button" class="button" data-flip>Flip board</button>
+          <button type="button" class="button" data-save>Save PGN</button>
+          <button type="button" class="button" data-analyse>Analyse</button>
+          <button type="button" class="button" data-new>New game</button>
+        </div>
+        <div class="card player" data-bottom></div>
+      </div>
+    </section>
+
+    <!-- The analysis board: js/analysis.js -->
+    <section id="analysis" class="board-page" hidden>
+      <div class="evaluation" data-evaluation></div>
+      <div class="board" data-board></div>
+
+      <div class="panel">
+        <div class="card engine">
+          <div class="summary">
+            <strong class="score" data-score></strong>
+            <span class="work" data-work></span>
+            <button type="button" class="button" data-toggle>Stop</button>
+          </div>
+          <ol class="lines" data-lines></ol>
+        </div>
+        <p class="status" data-status role="status"></p>
+        <div class="card moves" data-moves></div>
+        <div class="buttons four">
+          <button type="button" class="button" data-first aria-label="First position"><svg><use href="#first"/></svg></button>
+          <button type="button" class="button" data-previous aria-label="Previous move"><svg><use href="#previous"/></svg></button>
+          <button type="button" class="button" data-next aria-label="Next move"><svg><use href="#next"/></svg></button>
+          <button type="button" class="button" data-last aria-label="Last position"><svg><use href="#last"/></svg></button>
+        </div>
+        <div class="buttons">
+          <button type="button" class="button" data-load>Load</button>
+          <button type="button" class="button" data-save>Save PGN</button>
+          <button type="button" class="button" data-copy>Copy FEN</button>
+          <button type="button" class="button wide" data-play>Play from here</button>
+          <button type="button" class="button" data-flip>Flip board</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- How the engine works, with measurements: js/lab.js -->
+    <section id="lab" class="lab" hidden>
+      <div class="intro">
+        <h1>How the engine works, measured</h1>
+        <p>It started as a Python program rated about 1500. Now it is 2,400 lines of C++20 rated about 2700.
+          This page shows what made the difference.</p>
+        <dl>
+          <div><dt>Rating against Stockfish 19</dt><dd>2703</dd></div>
+          <div><dt>Positions per second on 8 cores, outside the browser</dt><dd>22.6M</dd></div>
+          <div><dt>Fewer positions needed to look equally far ahead</dt><dd>99.9%</dd></div>
+          <div><dt>Positions checked against published counts</dt><dd>1.45B</dd></div>
+        </dl>
+      </div>
+
+      <article class="card">
+        <h2 data-headline>Test it on your device</h2>
+        <p>This page contains the whole engine, compiled to WebAssembly. The test measures how fast it searches with more and
+          more threads, whether this page stays responsive meanwhile, and whether the engine plays exactly as its native version does.</p>
+        <p class="row"><button type="button" class="button main large" data-run>Run the test</button>
+          <span class="note" data-progress role="status">Takes about 15 seconds, and uses all processor cores.</span></p>
+        <div data-results hidden>
+          <table class="chart">
+            <thead><tr><th scope="col">Threads</th><th scope="col">Positions per second</th><th scope="col">Against one</th>
+              <th scope="col" class="aside">Native, 8-core laptop</th></tr></thead>
+            <tbody data-speeds></tbody>
+          </table>
+          <p class="note" data-one-thread>This browser doesn't let the page use threads, so it runs a version of the engine without them.</p>
+          <ul class="checks" data-checks></ul>
+        </div>
+      </article>
+
+      <article class="card">
+        <h2>It is fast because it skips almost everything</h2>
+        <p>Looking nine moves ahead in six test positions used to take 1,010,632,077 positions. Now it takes 570,191, and the engine
+          finds better moves, because it spends the time it saves on looking further ahead. Each of these ideas was measured when it was added.</p>
+        <table class="chart ideas">
+          <thead><tr><th scope="col">Idea</th><th scope="col">Work saved</th><th scope="col" class="aside">Positions left</th></tr></thead>
+          <tbody data-ideas></tbody>
+        </table>
+        <p class="note">Code: <a href="https://github.com/spampots/ChessApp/blob/master/cpp/src/search.cpp">search.cpp</a></p>
+      </article>
+
+      <article class="card">
+        <h2>Threads help each other without waiting</h2>
+        <p>All threads search the same position and share one table of results, so that whatever one has worked out, the others can
+          skip. They look things up there millions of times per second, which is why nothing in it is ever locked. But then two of them can
+          write the same entry at the same moment, and leave half of each.</p>
+        <p>To notice that, each entry stores its key mixed with its data. Only two halves that belong together give the key back:</p>
+        <div class="slot" data-slot>
+          <div class="buttons two">
+            <button type="button" class="button" data-in-turn>A writes, then B</button>
+            <button type="button" class="button" data-at-once>Both write at once</button>
+          </div>
+          <dl>
+            <div><dt>key xor data</dt><dd data-check></dd><dd class="note" data-check-by></dd></div>
+            <div><dt>data</dt><dd data-data></dd><dd class="note" data-data-by></dd></div>
+          </dl>
+          <p class="sum" data-sum></p>
+          <p data-verdict role="status"></p>
+        </div>
+        <p>As a native program on 8 cores, 8 threads search 7.96 times as many positions per second as one. They get equally far
+          2.3 times sooner, because they sometimes search the same position before either has stored it.</p>
+        <p class="note">Code: <a href="https://github.com/spampots/ChessApp/blob/master/cpp/src/transposition.h">transposition.h</a>,
+          <a href="https://github.com/spampots/ChessApp/blob/master/cpp/src/parallel_search.cpp">parallel_search.cpp</a></p>
+      </article>
+
+      <article class="card">
+        <h2>From 1516 to 2703</h2>
+        <p>Each version was rated in 40 to 120 games against Stockfish at a fixed strength, at one second per move on one thread. This is
+          the scale for chess engines, not for people. The lines show the margin of error.</p>
+        <table class="chart versions">
+          <thead><tr><th scope="col">Version</th><th scope="col"><div class="axis" data-rating-axis></div></th><th scope="col">Rating</th></tr></thead>
+          <tbody data-versions></tbody>
+        </table>
+      </article>
+
+      <article class="card">
+        <h2>How it was checked</h2>
+        <ul class="checks">
+          <li class="passed"><span class="mark" aria-hidden="true">✓</span><p><strong>Its moves are legal and complete.</strong> For six
+            difficult positions, the number of possible move sequences is known. It finds exactly as many: 1.45 billion.</p></li>
+          <li class="passed"><span class="mark" aria-hidden="true">✓</span><p><strong>Two engines agree.</strong> The C++ version gives
+            the same scores as the Python one that came before it, on hundreds of random positions.</p></li>
+          <li class="passed"><span class="mark" aria-hidden="true">✓</span><p><strong>Its threads don't step on each other.</strong> After
+            every change, a tool that detects data races watches the search on several threads.</p></li>
+          <li class="passed"><span class="mark" aria-hidden="true">✓</span><p><strong>Nothing breaks unnoticed.</strong> More than 320
+            automated tests run on every change, including the code of this page.</p></li>
+        </ul>
+      </article>
+
+      <article class="card">
+        <h2>How this page stays responsive</h2>
+        <ol class="layers">
+          <li><strong>The page</strong> draws the board and never waits for the engine.</li>
+          <li><strong>A background worker</strong> runs the engine and passes its messages on as text, in UCI, the language that chess programs share.</li>
+          <li><strong>One thread per core</strong> searches, all in the same 64 MB of memory.</li>
+        </ol>
+        <p>The engine is a download of 130 kB. Where a browser doesn't allow threads, the page loads a version without them. There is
+          no server behind it, so it can't be slow or down because of other visitors.</p>
+        <p class="note">Code: <a href="https://github.com/spampots/ChessApp/tree/master/web">web</a>,
+          <a href="https://github.com/spampots/ChessApp/tree/master/cpp/web">cpp/web</a></p>
+      </article>
+
+      <footer>
+        <a class="button" href="https://github.com/spampots/ChessApp">Source code</a>
+        <a class="button" href="https://github.com/spampots/ChessApp/blob/master/RESULTS.md">All measurements</a>
+        <a class="button" href="https://github.com/spampots/ChessApp/releases/latest">Desktop version for Windows</a>
+      </footer>
+    </section>
+  </main>
+
+  <!-- js/load-dialog.js -->
+  <dialog id="load" aria-labelledby="load-title">
+    <form method="dialog"><button class="button quiet" aria-label="Close">✕</button></form>
+    <h2 id="load-title">Load a position or a game</h2>
+    <div data-enter>
+      <label for="load-text">Paste a game (PGN) or a position (FEN), as chess websites export them.</label>
+      <textarea id="load-text" data-text rows="5" spellcheck="false" autocomplete="off"></textarea>
+      <div class="buttons two">
+        <button type="button" class="button" data-open>Open a PGN file</button>
+        <button type="button" class="button main" data-load>Load</button>
+      </div>
+      <input type="file" accept=".pgn,.txt,application/x-chess-pgn,text/plain" data-file hidden>
+      <h3>Nothing at hand? Try one of these</h3>
+      <div class="buttons two" data-examples></div>
+    </div>
+    <div data-choose hidden>
+      <p>There are several games in there. Which one?</p>
+      <ol class="games" data-games></ol>
+      <p data-count></p>
+      <button type="button" class="button" data-back>Back</button>
+    </div>
+    <p class="error" role="alert" data-error></p>
+  </dialog>
+
+  <!-- js/settings.js -->
+  <dialog id="settings" aria-labelledby="settings-title">
+    <form method="dialog"><button class="button quiet" aria-label="Close">✕</button></form>
+    <h2 id="settings-title">Engine settings</h2>
+    <fieldset>
+      <legend>How much of your device it may use</legend>
+      <div class="choices" data-presets></div>
+    </fieldset>
+    <label class="slider">
+      <span>Threads</span> <output data-threads-text></output>
+      <input type="range" data-threads>
+      <small data-no-threads>This browser doesn't let this page use more than one.</small>
+    </label>
+    <fieldset>
+      <legend>Memory for positions it has already searched</legend>
+      <div class="choices five" data-memory></div>
+    </fieldset>
+    <fieldset>
+      <legend>How long the analysis board thinks</legend>
+      <div class="choices" data-limits></div>
+    </fieldset>
+    <label class="slider">
+      <span data-amount-label></span> <output data-amount-text></output>
+      <input type="range" data-amount>
+    </label>
+    <form method="dialog" class="done"><button class="button main large">Done</button></form>
+  </dialog>
+</body>
+</html>

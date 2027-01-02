@@ -1,0 +1,11 @@
+# Sent with every file by the host (Cloudflare Pages reads this file) and by tools/serve_web.py.
+#
+# The Cross-Origin ones cut the page off from other websites. Only then do browsers let it
+# share memory between threads, which the engine needs to use more than one processor core.
+/*
+  Cross-Origin-Opener-Policy: same-origin
+  Cross-Origin-Embedder-Policy: require-corp
+  Cross-Origin-Resource-Policy: same-origin
+  Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self'; img-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+  Referrer-Policy: no-referrer
+  X-Content-Type-Options: nosniff

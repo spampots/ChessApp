@@ -27,6 +27,31 @@ jobs:
           PERFT_MAX_DEPTH: "4"
           CPP_PERFT_MAX_NODES: "200000000"
 
+  # Compiles the engine for browsers, and uses every page of the site in Chrome.
+  website:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: pip install -e ".[dev]"
+      - name: Install Emscripten
+        run: |
+          git clone --depth 1 https://github.com/emscripten-core/emsdk.git ~/emsdk
+          ~/emsdk/emsdk install 7.0.5
+          ~/emsdk/emsdk activate 7.0.5
+          echo ~/emsdk/upstream/emscripten >> "$GITHUB_PATH"
+      - run: python tools/build_web.py
+      # Without a browser the tests would be skipped, so this makes sure that there is one.
+      - run: google-chrome --version
+      - name: Tests
+        run: pytest -v tests/test_web.py
+
   # Finds threads that touch the same memory without coordinating, even when it
   # happens to give the right answer.
   data-races:

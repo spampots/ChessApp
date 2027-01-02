@@ -417,3 +417,48 @@ game of 200 moves (100 each). Seven rating games kept the processor busy at the 
 The targets were 50 ms for a frame, 100 ms for Stop, and for the engine at most 50 MB on top of its table.
 "Stop" is the time until the engine is ready for the next command, over 20 searches. All of this was
 measured without showing the window on the screen.
+
+## The website
+
+The same C++ code runs in the visitor's browser, compiled to WebAssembly with Emscripten 7.0.5. Measured in
+Chrome without a window, on the same computer.
+
+**Speed.** About 80% of the native engine's. Both searched the same four positions, 0.4 s each, taking turns.
+Median of 5 rounds:
+
+| Threads | Native | In the browser | Compared with native |
+|---|---|---|---|
+| 1 | 1.95 million/s | 1.60 million/s | 82% |
+| 2 | 3.29 million/s | 2.63 million/s | 79% |
+| 4 | 6.23 million/s | 5.03 million/s | 81% |
+| 8 | 12.34 million/s | 10.14 million/s | 83% |
+| 16 | 22.78 million/s | 18.24 million/s | 80% |
+
+The laptop was running slower than for the tables further up (the native engine reached 1.95 instead of 2.84
+million positions per second with one thread), so only the last column says something about the browser.
+
+**The same search.** On the bench positions to depth 9, with one thread, it searches 570,191 positions, exactly
+as many as the native engine. The engine lab checks this on the visitor's own device.
+
+**Staying responsive.** Each preset was measured on the analysis board, loading a game of 200 moves (100 each)
+and then going back and forth through it with the engine running. "Busy" is the longest time that the page
+worked on one thing, so that a key press could have had to wait for it. Four runs with 400 steps each:
+
+| Preset | Threads | Busy, loading | Busy, stepping | Stop, longest | Memory |
+|---|---|---|---|---|---|
+| Eco | 1 | 33 ms | 15 ms | 2.2 ms | 28 MB (16 MB table) |
+| Balanced | 4 | 31 ms | 20 ms | 4.3 ms | 80 MB (64 MB table) |
+| Performance | 8 | 32 ms | 14 ms | 4.5 ms | 86 MB (64 MB table) |
+
+- **The targets were** 50 ms, 100 ms for Stop, and at most 50 MB on top of the table. "Memory" is the page and
+  the engine together.
+- **Large files don't block it either.** Opening a file with 14,568 games (19 MB) keeps the page busy for at most
+  41 ms at a time. At first it was 1,216 ms.
+- **On a processor slowed down four times,** loading the game took up to 68 ms at a time and a step up to 46 ms.
+- **A brand-new browser is slower once,** so its first page is not in the table. In the first second and a half
+  it sets up its graphics, which held the page up for up to 0.2 s, and the picture for up to 0.7 s. The page's
+  own work still took less than 40 ms at a time, and Stop at most 12 ms.
+
+**Starting.** The engine used to search for its "magic numbers", which it needs to look up where rooks and
+bishops can go, each time it started. Now they are stored in the program. It starts in 40 ms instead of 350,
+and in the browser in 60 ms instead of 1,000.

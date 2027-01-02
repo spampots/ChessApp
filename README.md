@@ -1,7 +1,8 @@
 # Chess engine
 
-A chess engine with a desktop game and analysis board. A web version is planned. The engine exists
-in two versions with the same basic evaluation:
+A chess engine written from scratch, with a desktop game and a website that runs it in the visitor's
+own browser. Both have an analysis board too. The engine exists in two versions with the same basic
+evaluation:
 
 - **C++ (`cpp/`)** is the one that plays. It uses bitboards and speaks UCI, the
   standard protocol for chess engines.
@@ -31,6 +32,7 @@ cpp/src/
   book        plays and names known openings
   uci         the UCI program and the benchmark
 cpp/openings.txt  the opening book
+cpp/web/      the engine and the rules for browsers, compiled to WebAssembly
 gui/
   main.py     starts the desktop game; menus and the main loop
   board_view.py   the board: drawing, clicks, dragging and arrows
@@ -42,11 +44,24 @@ gui/
   settings.py threads, memory and analysis limits, and the presets
   window.py, canvas.py, theme.py  the layout, sharp drawing at any size, colors and buttons
   images/     the pieces, as SVG
+web/
+  index.html, css/  the pages and how they look
+  _headers    what the host has to send with every file
+  js/
+    site.js   puts the pages together
+    play.js, analysis.js, lab.js  the three pages
+    board.js, moves.js  the chessboard and the list of moves
+    engine.js, engine-worker.js  run the C++ engine in the background
+    game.js, rules.js, notation.js, format.js  games, the rules, and how moves and scores are written
+    settings.js, load-dialog.js, files.js  the dialogs, and opening and saving games
+    benchmark.js  what the engine lab measures
 tools/
   build_gui.py  packages the desktop game as one program
+  build_web.py  compiles the engine for browsers and completes web/
+  serve_web.py  shows the website on this computer
   match.py    plays two engines against each other and reports Elo
   rating.py   combines matches against rated opponents into one rating
-tests/        perft, rules and search tests, and C++ against Python
+tests/        perft, rules and search tests, C++ against Python, and the website in a real browser
 ```
 
 ## Setup
@@ -128,6 +143,47 @@ python tools/build_gui.py
 This creates `dist/Chess.exe` on Windows or `dist/Chess` elsewhere. It only runs
 on the kind of system it was built on, and has only been tested on Windows.
 
+## Website
+
+The same C++ engine, compiled to WebAssembly, runs in the visitor's own browser. To try it here:
+
+```
+python tools/build_web.py
+python tools/serve_web.py
+```
+
+The first needs CMake and [Emscripten](https://emscripten.org/docs/getting_started/downloads.html)
+(7.0.5 is the version used here). The second shows the site at http://localhost:8000.
+
+- **Play** the engine at the same six levels as in the desktop game, or watch it play itself.
+- **Analysis** works like the desktop game's analysis board.
+- **Engine lab** explains what makes the engine fast and strong. It can also test the visitor's own
+  device: how fast the engine is with more and more threads, whether the page stays responsive, and
+  whether the engine searches exactly the same positions as the native one.
+
+Games and settings are kept in the browser, so they are still there on the next visit.
+
+**Hosting.** The site is only files, without a server program. Any host for static sites will do, and it gets
+the folder `web/` after the first command above. So that the engine can use several threads, the host has to
+send the headers in `web/_headers`. Cloudflare Pages and Netlify read that file by themselves. Without the
+headers everything still works, but on one thread. `python tools/serve_web.py --no-threads` shows that.
+
+**How it stays responsive.** The page never waits for the engine. It sends UCI commands to a background
+worker, which passes on the engine's answers. The pieces on the board follow the rules of the C++ code as
+well, so the site can't disagree with the engine about a legal move. While the tab is hidden, the engine stops.
+
+**Presets.** The browser doesn't say how many cores a processor has, only how many threads it runs at once.
+That is often two per core:
+
+| Preset | Threads | Memory | Continuous analysis pauses after |
+|---|---|---|---|
+| Eco | 1 | 16 MB | 1 minute |
+| Balanced (default) | a quarter of what the processor runs at once | 64 MB | 5 minutes |
+| Performance | half of it | 64 MB | 30 minutes |
+
+Every page has been tested in Chrome and Edge. Firefox and Safari should work too, because the site only uses
+what they have supported since 2023, but it hasn't been tried in them.
+
 ## Engine
 
 The C++ engine reads UCI commands on standard input:
@@ -141,7 +197,8 @@ go movetime 1000
 It prints an `info` line with the depth, score and best line after each depth,
 then `bestmove`. `opening` names the opening of the current game, `go perft 5`, `fen` and
 `eval` are there for debugging, and
-`chess-engine bench 6` measures speed (`bench 6 8` uses 8 threads). Any UCI chess program can run it too.
+`chess-engine bench 6` measures speed (`bench 6 8` uses 8 threads; it is a command too). Any UCI chess
+program can run it.
 
 ### How it searches
 
@@ -178,7 +235,7 @@ Python engine.
 ### Opening book
 
 The engine can play its first moves from `cpp/openings.txt`, choosing at random so
-that games differ. The desktop game turns this on. Elsewhere it is off until you
+that games differ. The desktop game and the website turn this on. Elsewhere it is off until you
 send `setoption name OwnBook value true`, so benchmarks and matches stay
 repeatable. To add an opening, add a line to the file and rebuild the engine:
 
@@ -212,5 +269,9 @@ python -m engine.perft --fen "<fen>" --depth 4 --divide
 
 `--divide` prints the node count under each root move, which helps narrow
 down a mismatch against another engine.
+
+The tests of the website run if it has been built and there is [Node](https://nodejs.org), and Chrome or
+Edge. They compare its rules and notation with the Python version, and use every page in a browser without
+a window, once with threads and once without.
 
 Measured results are kept in [RESULTS.md](RESULTS.md).

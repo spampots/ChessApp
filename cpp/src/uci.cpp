@@ -70,56 +70,79 @@ void printPerft(Position& pos, int depth) {
 
 }  // namespace
 
+Uci::Uci(int hashMb) : searcher_(hashMb) {
+    if constexpr (HAS_THREADS) thread_ = std::thread(&Uci::searchLoop, this);
+}
+
+Uci::~Uci() {
+    stopSearch();
+    {
+        std::lock_guard lock(mutex_);
+        quit_ = true;
+    }
+    wake_.notify_one();
+    if (thread_.joinable()) thread_.join();
+}
+
 void Uci::run() {
     std::string line;
-    while (std::getline(std::cin, line)) {
-        std::istringstream args(line);
-        std::string command;
-        args >> command;
-
-        if (command == "uci") {
-            // The book is off by default, so that matches and tests are repeatable.
-            printLine("id name ChessApp C++\nid author spampots\n"
-                      "option name Hash type spin default " + std::to_string(DEFAULT_HASH_MB) + " min 1 max 1024\n"
-                      "option name Threads type spin default 1 min 1 max " + std::to_string(MAX_THREADS) + "\n"
-                      "option name MultiPV type spin default 1 min 1 max " + std::to_string(MAX_LINES) + "\n"
-                      "option name Level type spin default 0 min 0 max " + std::to_string(LEVEL_COUNT) + "\n"
-                      "option name OwnBook type check default false\n"
-                      "option name Plain type check default false\nuciok");
-        } else if (command == "isready") {
-            printLine("readyok");
-        } else if (command == "setoption") {
-            stopSearch();
-            handleOption(args);
-        } else if (command == "ucinewgame") {
-            stopSearch();
-            pos_ = Position();
-            searcher_.newGame();
-        } else if (command == "position") {
-            stopSearch();
-            handlePosition(args);
-        } else if (command == "go") {
-            stopSearch();
-            handleGo(args);
-        } else if (command == "stop") {
-            stopSearch();
-        } else if (command == "quit") {
-            return;
-        } else if (command == "opening") {  // this and the ones below are extras, not part of UCI
-            stopSearch();
-            printOpening();
-        } else if (command == "fen") {
-            stopSearch();
-            printLine(pos_.fen());
-        } else if (command == "key") {
-            stopSearch();
-            printLine("key " + std::to_string(pos_.key()));
-        } else if (command == "eval") {
-            stopSearch();
-            printLine("eval cp " + std::to_string(pos_.evaluate()) + " (White's side)");
-        }
-        // UCI says to ignore anything unknown.
+    while (std::getline(std::cin, line) && handle(line)) {
     }
+}
+
+bool Uci::handle(const std::string& line) {
+    std::istringstream args(line);
+    std::string command;
+    args >> command;
+
+    if (command == "uci") {
+        // The book is off by default, so that matches and tests are repeatable.
+        printLine("id name ChessApp C++\nid author spampots\n"
+                  "option name Hash type spin default " + std::to_string(DEFAULT_HASH_MB) + " min 1 max 1024\n"
+                  "option name Threads type spin default 1 min 1 max " + std::to_string(MAX_THREADS) + "\n"
+                  "option name MultiPV type spin default 1 min 1 max " + std::to_string(MAX_LINES) + "\n"
+                  "option name Level type spin default 0 min 0 max " + std::to_string(LEVEL_COUNT) + "\n"
+                  "option name OwnBook type check default false\n"
+                  "option name Plain type check default false\nuciok");
+    } else if (command == "isready") {
+        printLine("readyok");
+    } else if (command == "setoption") {
+        stopSearch();
+        handleOption(args);
+    } else if (command == "ucinewgame") {
+        stopSearch();
+        pos_ = Position();
+        searcher_.newGame();
+    } else if (command == "position") {
+        stopSearch();
+        handlePosition(args);
+    } else if (command == "go") {
+        stopSearch();
+        handleGo(args);
+    } else if (command == "stop") {
+        stopSearch();
+    } else if (command == "quit") {
+        return false;
+    } else if (command == "opening") {  // this and the ones below are extras, not part of UCI
+        stopSearch();
+        printOpening();
+    } else if (command == "fen") {
+        stopSearch();
+        printLine(pos_.fen());
+    } else if (command == "key") {
+        stopSearch();
+        printLine("key " + std::to_string(pos_.key()));
+    } else if (command == "eval") {
+        stopSearch();
+        printLine("eval cp " + std::to_string(pos_.evaluate()) + " (White's side)");
+    } else if (command == "bench") {  // bench [N] [T], as on the command line
+        stopSearch();
+        int depth = 5, threads = 1;
+        args >> depth >> threads;
+        runBench(depth, std::clamp(threads, 1, MAX_THREADS));
+    }
+    // UCI says to ignore anything unknown.
+    return true;
 }
 
 // setoption name Hash|Threads|MultiPV|Level|OwnBook|Plain value <value>
@@ -263,22 +286,45 @@ bool Uci::playFromBook() {
 
 void Uci::startSearch(const SearchLimits& limits, bool infinite, int carelessness) {
     stop_ = false;
-    // The thread works on its own copy of the position.
-    thread_ = std::thread([this, limits, infinite, carelessness, pos = pos_]() mutable {
+    // It works on its own copy of the position.
+    auto search = [this, limits, infinite, carelessness, pos = pos_]() mutable {
         Move best = searcher_.findBestMove(pos, limits, stop_,
                                            [&](const SearchInfo& info) { printInfo(info, limits.lines); });
         if (carelessness > 0 && !searcher_.lines().empty())
             best = chooseCarelessly(searcher_.lines(), carelessness, random_);
         // "go infinite" must not answer before "stop", even if the search ends.
-        if (infinite) stop_.wait(false);
+        if (infinite && HAS_THREADS) stop_.wait(false);
         printLine("bestmove " + (best ? best.uci() : std::string("(none)")));
-    });
+    };
+    if constexpr (!HAS_THREADS) {
+        search();  // nothing can stop it from here, so the website gives up on the whole engine instead
+        return;
+    }
+    {
+        std::lock_guard lock(mutex_);
+        search_ = std::move(search);
+    }
+    wake_.notify_one();
 }
 
 void Uci::stopSearch() {
     stop_ = true;
     stop_.notify_all();
-    if (thread_.joinable()) thread_.join();
+    std::unique_lock lock(mutex_);
+    done_.wait(lock, [&] { return !search_; });
+}
+
+void Uci::searchLoop() {
+    std::unique_lock lock(mutex_);
+    while (true) {
+        wake_.wait(lock, [&] { return quit_ || search_; });
+        if (quit_) return;
+        lock.unlock();
+        search_();
+        lock.lock();
+        search_ = nullptr;
+        done_.notify_one();
+    }
 }
 
 void runBench(int depth, int threads) {
@@ -310,4 +356,5 @@ void runBench(int depth, int threads) {
     }
     std::printf("%-10s%7s%14llu%9.3fs%14.0f\n", "total", "", static_cast<unsigned long long>(totalNodes),
                 totalSeconds, totalNodes / std::max(totalSeconds, 1e-6));
+    std::fflush(stdout);
 }

@@ -7,3 +7,5 @@ dist/
 .pytest_cache/
 *.egg-info/
 .venv/
+web/engine/
+web/pieces/

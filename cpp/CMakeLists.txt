@@ -9,28 +9,36 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-find_package(Threads REQUIRED)
-
 # Build the opening book into the program, so the engine stays a single file.
 # Changing openings.txt makes the next build pick it up.
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS openings.txt)
 file(READ openings.txt OPENINGS)
 configure_file(src/openings.cpp.in openings.cpp @ONLY)
 
-add_executable(chess-engine
-  ${CMAKE_CURRENT_BINARY_DIR}/openings.cpp
-  src/bitboard.cpp
-  src/book.cpp
-  src/endgame.cpp
-  src/level.cpp
-  src/main.cpp
-  src/movegen.cpp
-  src/parallel_search.cpp
-  src/position.cpp
-  src/search.cpp
-  src/uci.cpp
+set(RULES_SOURCES
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/bitboard.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/movegen.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/position.cpp
 )
-target_include_directories(chess-engine PRIVATE src)
+set(ENGINE_SOURCES
+  ${RULES_SOURCES}
+  ${CMAKE_CURRENT_BINARY_DIR}/openings.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/book.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/endgame.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/level.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/parallel_search.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/search.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/uci.cpp
+)
+include_directories(src)
+
+if(EMSCRIPTEN)  # for the website: see tools/build_web.py
+  add_subdirectory(web)
+  return()
+endif()
+
+find_package(Threads REQUIRED)
+add_executable(chess-engine src/main.cpp ${ENGINE_SOURCES})
 target_link_libraries(chess-engine PRIVATE Threads::Threads)
 
 if(MSVC)

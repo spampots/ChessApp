@@ -19,11 +19,19 @@
 
 #include "search.h"
 
-constexpr int MAX_THREADS = 64;
+// Browsers only allow threads on pages that are cut off from other websites. The
+// website has a second build of the engine, without threads, for everywhere else.
+#if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
+constexpr bool HAS_THREADS = false;
+#else
+constexpr bool HAS_THREADS = true;
+#endif
+
+constexpr int MAX_THREADS = HAS_THREADS ? 64 : 1;
 
 class ParallelSearch {
 public:
-    ParallelSearch() { setThreads(1); }
+    explicit ParallelSearch(int hashMb = DEFAULT_HASH_MB) : table_(hashMb) { setThreads(1); }
     ~ParallelSearch() { stopHelpers(); }
     ParallelSearch(const ParallelSearch&) = delete;
     ParallelSearch& operator=(const ParallelSearch&) = delete;
@@ -46,7 +54,7 @@ private:
     void finishHelping();
     void stopHelpers();
 
-    TranspositionTable table_{DEFAULT_HASH_MB};
+    TranspositionTable table_;
     std::vector<std::unique_ptr<Searcher>> searchers_;
     bool plain_ = false;
 
